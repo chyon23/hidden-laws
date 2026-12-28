@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Hidden Laws</title>
+  <style>
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #ffe9d2; }
+    body { font-family: "Nirmala UI", "Noto Sans Bengali", system-ui, sans-serif; color: #2b2546; }
+    .hud { position: fixed; inset: 16px 16px auto 16px; display: flex; justify-content: space-between; align-items: flex-start; pointer-events: none; }
+    .pill {
+      padding: 10px 16px; border-radius: 999px; background: rgb(255 255 255 / 0.82);
+      backdrop-filter: blur(8px); box-shadow: 0 6px 20px rgb(43 37 70 / 0.15);
+      font-weight: 700; font-size: 18px;
+    }
+    .keys { font-weight: 500; font-size: 14px; color: #5b5480; }
+    kbd {
+      display: inline-block; min-width: 1.4em; padding: 1px 6px; margin: 0 2px; border-radius: 6px;
+      background: #2b2546; color: #fff; font: 600 12px system-ui, sans-serif; text-align: center;
+    }
+    .pop { animation: pop 0.45s cubic-bezier(0.2, 1.6, 0.4, 1); }
+    @keyframes pop { from { transform: scale(0.7); } to { transform: scale(1); } }
+    #banner {
+      position: fixed; left: 50%; top: 38%; transform: translate(-50%, -50%) scale(0.6); opacity: 0;
+      padding: 18px 34px; border-radius: 24px; background: #ffc83d; color: #2b2546;
+      font-size: 34px; font-weight: 800; box-shadow: 0 12px 0 #e0a51c, 0 20px 40px rgb(43 37 70 / 0.25);
+      transition: transform 0.5s cubic-bezier(0.2, 1.6, 0.4, 1), opacity 0.3s; pointer-events: none;
+    }
+    #banner.show { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+    #picker {
+      position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); display: flex; flex-wrap: wrap; justify-content: center;
+      gap: 4px; width: max-content; max-width: calc(100vw - 32px);
+      padding: 8px; border-radius: 20px; background: rgb(255 255 255 / 0.82); backdrop-filter: blur(8px);
+      box-shadow: 0 6px 20px rgb(43 37 70 / 0.15);
+    }
+    #picker button {
+      display: grid; grid-template-columns: auto auto; grid-template-rows: auto auto; column-gap: 8px; align-items: center;
+      padding: 6px 10px; border: 2px solid transparent; border-radius: 14px; background: transparent;
+      font: inherit; color: inherit; cursor: pointer; position: relative; text-align: left;
+    }
+    #picker button:hover { background: rgb(43 37 70 / 0.06); }
+    #picker button:focus-visible { outline: 3px solid #4d7cfe; outline-offset: 2px; }
+    #picker button[aria-pressed="true"] { border-color: #2b2546; background: #fff; }
+    #picker .swatch { grid-row: span 2; width: 22px; height: 22px; border-radius: 50%; box-shadow: inset 0 -3px 0 rgb(0 0 0 / 0.15); }
+    #picker b { font-size: 16px; line-height: 1.1; }
+    #picker small { font-size: 12px; color: #5b5480; }
+    #picker kbd { position: absolute; top: -6px; right: -4px; min-width: 0; font-size: 10px; padding: 0 5px; }
+    @media (prefers-reduced-motion: reduce) { .pop { animation: none; } #banner { transition: opacity 0.3s; } }
+  </style>
+</head>
+<body>
+  <div class="hud">
+    <div id="progress" class="pill">চেকপয়েন্ট ০/৩</div>
+    <div class="pill keys"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> হাঁটা · <kbd>Space</kbd> লাফ · <kbd>E</kbd> ডিম ধরা/রাখা</div>
+  </div>
+  <div id="picker" role="group" aria-label="চরিত্র বাছাই"></div>
+  <div id="banner">লক্ষ্য পূরণ! 🎉</div>
+  <script type="module" src="./main.ts"></script>
+</body>
+</html>
