@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
+import { seeded } from "../shared/random"; // same crowd on every load
 
 // The stadium around the arena: tiered stands with an instanced crowd, bunting, floodlights,
 // a scoreboard, and distant hills, trees and clouds. Everything repeated is an InstancedMesh,
@@ -15,15 +16,6 @@ const SEAT_GAP = 0.85;
 const CROWD_COLORS = [0x8fa8d8, 0xd9a77a, 0xc98f8f, 0x9cc7a8, 0xb5a3d6, 0xe3c98d, 0x86b8bd, 0xd4a1b5, 0xa9b4c2, 0xc7b299];
 const BUNTING_COLORS = [0xef6f6c, 0xffd166, 0x55c7d6, 0xffffff];
 
-/** Small seeded random so the crowd looks the same on every load. */
-function seeded(seed: number) {
-  return () => {
-    seed = (seed + 0x6d2b79f5) | 0;
-    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
 
 interface Stand {
   /** Where the stand's centre line starts, and which way "back" (away from the arena) points. */

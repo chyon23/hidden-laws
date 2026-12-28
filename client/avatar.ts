@@ -1,5 +1,8 @@
 import * as THREE from "three";
-import type { Snapshot } from "../server/world";
+import type { PlayerSnapshot } from "../server/world";
+
+/** What the avatar needs from the world; size and sleep are optional for the gallery page. */
+type Pose = Pick<PlayerSnapshot, "x" | "y" | "z" | "grounded" | "fx" | "fz"> & Partial<Pick<PlayerSnapshot, "size" | "asleep">>;
 import { CHARACTERS } from "./characters";
 import type { CharacterId } from "./characters";
 
@@ -50,15 +53,22 @@ export function createAvatar(kind: CharacterId, color?: number) {
   let wasGrounded = true;
   let blinkIn = 2 + Math.random() * 3;
   let last: THREE.Vector3 | undefined;
+  let shownSize = 1;
+  let sizeVel = 0;
 
   return {
     root,
     /** Returns true on the frame the character lands. */
-    update(p: Snapshot["player"], holding: boolean, frameDt: number) {
+    update(p: Pose, holding: boolean, frameDt: number) {
       const dt = Math.max(frameDt, 0); // a negative step would make the easing diverge
       s.time += dt;
       s.dt = dt;
       root.position.set(p.x, p.y, p.z);
+      // Size laws: ease to the new size with a little overshoot, so it reads as a "pop".
+      sizeVel += ((p.size ?? 1) - shownSize) * 180 * dt;
+      sizeVel *= Math.exp(-dt * 14);
+      shownSize += sizeVel * dt;
+      root.scale.setScalar(shownSize);
       last ??= new THREE.Vector3(p.x, p.y, p.z);
       const speed = Math.hypot(p.x - last.x, p.z - last.z) / Math.max(dt, 1e-3);
       const vy = (p.y - last.y) / Math.max(dt, 1e-3);
@@ -102,7 +112,7 @@ export function createAvatar(kind: CharacterId, color?: number) {
       }
 
       blinkIn -= dt;
-      const lid = blinkIn < 0 ? 0.1 : 1;
+      const lid = blinkIn < 0 || p.asleep ? 0.1 : 1; // asleep: eyes shut
       if (blinkIn < -0.12) blinkIn = 2 + Math.random() * 3;
       rig.eyes.forEach((e, i) => (e.scale.y = eyeY[i] * lid));
 

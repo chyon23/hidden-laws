@@ -8,9 +8,27 @@ import { CHARACTERS } from "./characters";
 import type { CharacterId } from "./characters";
 import { createEffects } from "./effects";
 import { createPost } from "./post";
+import { makeLaw } from "../shared/law";
+import type { Glyph } from "../shared/cards";
+
+// Sandbox laws for testing by hand until the card draft exists (phase 8), e.g.
+//   ?laws=jump.shrink.self,touch-red.reverse.self
+// Unknown cards are skipped with a console warning.
+const laws = (new URLSearchParams(location.search).get("laws") ?? "")
+  .split(",")
+  .filter(Boolean)
+  .flatMap((spec) => {
+    const [t, e, g] = spec.split(".");
+    try {
+      return [makeLaw(t, e, g)];
+    } catch (err) {
+      console.warn(`sandbox law "${spec}" skipped:`, (err as Error).message);
+      return [];
+    }
+  });
 
 // shortcut: the client runs the physics world itself; phase 7 moves it to the server.
-const world = await createWorld();
+const world = await createWorld({ laws });
 
 const renderer = new THREE.WebGLRenderer({ antialias: false }); // SMAA in the post stack instead
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
@@ -99,6 +117,24 @@ function resize() {
 addEventListener("resize", resize);
 resize();
 
+// Effect chips: which kind of law is acting on you right now — never which law or whose.
+const GLYPH_LABEL: Record<Glyph, string> = { size: "আকার", speed: "গতি", movement: "নড়াচড়া", control: "নিয়ন্ত্রণ", sleep: "ঘুম" };
+const chips = document.getElementById("effects")!;
+let shownGlyphs = "";
+function showEffects(glyphs: Glyph[]) {
+  const k = glyphs.join(",");
+  if (k === shownGlyphs) return;
+  shownGlyphs = k;
+  chips.replaceChildren(
+    ...glyphs.map((g) => {
+      const chip = document.createElement("span");
+      chip.className = `chip pop glyph-${g}`;
+      chip.textContent = GLYPH_LABEL[g];
+      return chip;
+    }),
+  );
+}
+
 let last = performance.now();
 let acc = 0;
 let goalShown = false;
@@ -112,24 +148,27 @@ renderer.setAnimationLoop((now) => {
   last = now;
   acc = Math.min(acc + dt, 0.25); // cap so a hidden tab doesn't fast-forward
   while (acc >= STEP_SECONDS) {
-    world.step(readInput());
+    world.step([readInput()]);
     acc -= STEP_SECONDS;
   }
 
   const s = world.snapshot();
-  if (avatar.update(s.player, s.egg.held, dt)) effects.dust(feet.set(s.player.x, s.player.y - 0.9, s.player.z));
+  const me = s.players[0];
+  const feetY = me.y - 0.9 * me.size;
+  if (avatar.update(me, s.egg.holder === 0, dt)) effects.dust(feet.set(me.x, feetY, me.z));
   // Contact shadow stays on the last floor stood on and fades with height.
-  if (s.player.grounded) groundY = s.player.y - 0.9;
-  const air = Math.max(0, s.player.y - 0.9 - groundY);
-  blob.position.set(s.player.x, groundY + 0.012, s.player.z);
-  blob.scale.setScalar(Math.max(0.4, 1 - air * 0.35));
+  if (me.grounded) groundY = feetY;
+  const air = Math.max(0, feetY - groundY);
+  blob.position.set(me.x, groundY + 0.012, me.z);
+  blob.scale.setScalar(Math.max(0.4, 1 - air * 0.35) * me.size);
   (blob.material as THREE.MeshBasicMaterial).opacity = Math.max(0.2, 1 - air * 0.5);
   egg.position.set(s.egg.x, s.egg.y, s.egg.z);
   egg.quaternion.set(s.egg.qx, s.egg.qy, s.egg.qz, s.egg.qw);
+  showEffects(me.glyphs);
 
-  camGoal.set(s.player.x, s.player.y, s.player.z).add(CAM_OFFSET);
+  camGoal.set(me.x, me.y, me.z).add(CAM_OFFSET);
   camera.position.lerp(camGoal, 1 - Math.exp(-dt * 5));
-  lookAt.lerp(new THREE.Vector3(s.player.x, s.player.y + 0.8, s.player.z - 1.5), 1 - Math.exp(-dt * 8));
+  lookAt.lerp(new THREE.Vector3(me.x, me.y + 0.8, me.z - 1.5), 1 - Math.exp(-dt * 8));
   camera.lookAt(lookAt);
 
   updateScene(now / 1000, dt);
