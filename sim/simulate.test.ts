@@ -19,6 +19,18 @@ describe("bots", () => {
     }
   }, 60_000);
 
+  it("pass the egg to each other and score relay eggs", async () => {
+    let throws = 0;
+    let relays = 0;
+    for (let seed = 1; seed <= 4; seed++) {
+      const r = await runMatch({ seed, players: 4, laws: null, seconds: 60 });
+      throws += r.throws;
+      relays += r.relayEggs;
+    }
+    expect(throws).toBeGreaterThan(0);
+    expect(relays).toBeGreaterThan(0);
+  }, 60_000);
+
   it("play a few dealt rounds without crashing", async () => {
     for (let seed = 1; seed <= 4; seed++) {
       const r = await runMatch({ seed, seconds: 30 }); // a smoke test; `npm run sim` plays full rounds
@@ -45,6 +57,9 @@ describe.runIf(FULL)("full simulation", () => {
       `| Players helpless > 50% of a round | ${s.helplessPlayers} |`,
       `| Egg slips per round (mean) | ${s.meanSlips.toFixed(2)} |`,
       `| Cracked eggs per round (mean) | ${s.meanCracks.toFixed(2)} |`,
+      `| Passes thrown per round (mean) | ${s.meanThrows.toFixed(1)} |`,
+      `| Relay eggs per round (mean) | ${s.meanRelayEggs.toFixed(1)} |`,
+      `| Team points per round (mean) | ${s.meanPoints.toFixed(1)} |`,
       "",
       `## Hardest laws (lowest mean eggs in rounds that had them; overall mean ${s.meanEggs.toFixed(1)})`,
       "",

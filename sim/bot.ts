@@ -16,6 +16,7 @@ export interface BotMemory {
   unstick: { x: number; until: number };
   lastPos: { x: number; z: number; t: number };
   grabCooldown: number;
+  throwCooldown: number;
 }
 
 export const newBotMemory = (): BotMemory => ({
@@ -23,7 +24,11 @@ export const newBotMemory = (): BotMemory => ({
   unstick: { x: 0, until: 0 },
   lastPos: { x: 0, z: 0, t: 0 },
   grabCooldown: 0,
+  throwCooldown: 0,
 });
+
+const PASS_METRES = 3; // a throw comes back to hand height about this far ahead
+const onFloor = (p: { y: number; size: number }) => p.y - 0.9 * p.size < 0.5;
 
 /** Steering towards a ground point or an elevated one (reached via the staircase front). */
 function steer(me: { x: number; y: number; z: number; size: number }, to: { x: number; y: number; z: number }) {
@@ -46,6 +51,8 @@ export function botInput(s: Snapshot, i: number, mem: BotMemory, rand: () => num
   const egg = s.egg;
   let dir: { x: number; z: number; jump: boolean };
   let grab = false;
+  let throwIt = false;
+  const toStairs = (p: { x: number; z: number }) => Math.hypot(STAIRS_FRONT.x - p.x, STAIRS_FRONT.z - p.z);
 
   if (egg.holder === i) {
     const onTop = me.y - 0.9 * me.size > TOWER_TOP - 0.2 && Math.abs(me.z - TOWER.center[2]) < TOWER.half[2];
@@ -53,13 +60,36 @@ export function botInput(s: Snapshot, i: number, mem: BotMemory, rand: () => num
       dir = { x: TOWER.center[0] - me.x, z: TOWER.center[2] - me.z, jump: false };
       grab = Math.hypot(dir.x, dir.z) < 0.6;
     } else dir = steer(me, { x: TOWER.center[0], y: TOWER_TOP, z: TOWER.center[2] });
+    // Pass: on the floor, with a teammate about a throw ahead and nearer the stairs, sometimes throw to them.
+    const mate = s.players.findIndex((p, j) => {
+      if (j === i || p.afk || p.asleep || !onFloor(p)) return false;
+      const d = Math.hypot(p.x - me.x, p.z - me.z);
+      return d > PASS_METRES - 0.6 && d < PASS_METRES + 0.4 && toStairs(p) < toStairs(me) - 1.5;
+    });
+    if (mate >= 0 && onFloor(me) && t > mem.throwCooldown && rand() < 0.05) {
+      const m = s.players[mate];
+      dir = { x: m.x - me.x, z: m.z - me.z, jump: false }; // face them this step; the throw follows facing
+      throwIt = true;
+      mem.throwCooldown = t + 2;
+    }
   } else if (egg.holder < 0) {
     dir = steer(me, egg);
     grab = Math.hypot(egg.x - me.x, egg.y - me.y, egg.z - me.z) < 1.5 && t > mem.grabCooldown;
   } else {
+    // Receiver: wait a throw ahead of the holder, towards the stairs, while they are on the floor.
     const h = s.players[egg.holder];
-    const d = Math.hypot(h.x - me.x, h.z - me.z);
-    dir = d > 3 ? { x: h.x - me.x, z: h.z - me.z, jump: false } : { x: 0, z: 0, jump: false };
+    const ahead = toStairs(h);
+    if (onFloor(h) && ahead > PASS_METRES + 1.5) {
+      const spot = {
+        x: h.x + ((STAIRS_FRONT.x - h.x) / ahead) * PASS_METRES,
+        z: h.z + ((STAIRS_FRONT.z - h.z) / ahead) * PASS_METRES,
+      };
+      const d = Math.hypot(spot.x - me.x, spot.z - me.z);
+      dir = d > 0.4 ? { x: spot.x - me.x, z: spot.z - me.z, jump: false } : { x: 0, z: 0, jump: false };
+    } else {
+      const d = Math.hypot(h.x - me.x, h.z - me.z);
+      dir = d > 3 ? { x: h.x - me.x, z: h.z - me.z, jump: false } : { x: 0, z: 0, jump: false };
+    }
   }
   if (grab) mem.grabCooldown = t + 0.5; // don't toggle every frame
 
@@ -85,5 +115,5 @@ export function botInput(s: Snapshot, i: number, mem: BotMemory, rand: () => num
 
   // A player who has noticed reversed controls pushes the other way.
   const flip = me.glyphs.includes("control") ? -1 : 1;
-  return { x: dir.x * flip, z: dir.z * flip, jump: dir.jump, grab };
+  return { x: dir.x * flip, z: dir.z * flip, jump: dir.jump, grab, throw: throwIt };
 }

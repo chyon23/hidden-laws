@@ -31,6 +31,9 @@ export interface MatchResult {
   slips: number;
   /** Eggs that broke from a fall. */
   cracks: number;
+  /** Passes thrown, and eggs that scored the relay bonus (carried by two or more). */
+  throws: number;
+  relayEggs: number;
 }
 
 export interface MatchOptions {
@@ -53,6 +56,7 @@ export async function runMatch({ seed, players, laws, seconds = LIMITS.roundSeco
   let lastProgress = 0;
   let longestStall = 0;
   let slips = 0;
+  let throws = 0;
   const helplessSteps = new Array(n).fill(0);
   let prev = world.snapshot();
 
@@ -67,7 +71,9 @@ export async function runMatch({ seed, players, laws, seconds = LIMITS.roundSeco
     else if (s.cracks > prev.cracks) best = Infinity; // a cracked egg restarts, but that is not progress
     else if (d <= best - PROGRESS_METRES) (best = d), (lastProgress = s.time);
     longestStall = Math.max(longestStall, s.time - lastProgress);
-    if (prev.egg.holder >= 0 && e.holder < 0 && !inputs[prev.egg.holder].grab && s.score === prev.score && s.cracks === prev.cracks) slips++;
+    const thrown = prev.egg.holder >= 0 && e.holder < 0 && !!inputs[prev.egg.holder].throw;
+    if (thrown) throws++;
+    if (prev.egg.holder >= 0 && e.holder < 0 && !thrown && !inputs[prev.egg.holder].grab && s.score === prev.score && s.cracks === prev.cracks) slips++;
 
     s.players.forEach((p, i) => {
       const q = prev.players[i];
@@ -89,6 +95,8 @@ export async function runMatch({ seed, players, laws, seconds = LIMITS.roundSeco
     helpless: helplessSteps.map((h) => (h * STEP_SECONDS) / prev.time),
     slips,
     cracks: prev.cracks,
+    throws,
+    relayEggs: (prev.points - prev.score) / (LIMITS.relayPoints - 1),
   };
 }
 
@@ -127,6 +135,9 @@ export function summarise(results: MatchResult[]) {
     helplessPlayers: results.flatMap((r) => r.helpless).filter((h) => h > 0.5).length,
     meanSlips: results.reduce((a, r) => a + r.slips, 0) / results.length,
     meanCracks: results.reduce((a, r) => a + r.cracks, 0) / results.length,
+    meanThrows: results.reduce((a, r) => a + r.throws, 0) / results.length,
+    meanRelayEggs: results.reduce((a, r) => a + r.relayEggs, 0) / results.length,
+    meanPoints: results.reduce((a, r) => a + r.eggs + r.relayEggs * (LIMITS.relayPoints - 1), 0) / results.length,
     /** Laws whose rounds score least: the ones that make the game hardest. */
     hardestLaws: [...lawStats].sort((a, b) => a.meanEggs - b.meanEggs).slice(0, 12),
     stalledRounds: results.filter((r) => r.stalled),
