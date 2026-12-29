@@ -129,6 +129,91 @@ describe("world", () => {
   });
 });
 
+describe("anti-grief", () => {
+  it("hot potato: holding the egg without progress makes it slip after 10 s (C1)", async () => {
+    await make();
+    run(world, NO_INPUT, 30);
+    walkTo(world, MAP.eggSpawn[0], MAP.eggSpawn[2], 1.3);
+    world.step([{ ...NO_INPUT, grab: true }]);
+    // Pace sideways (never closer to the tower) — but keep pressing keys so we are not AFK.
+    for (let i = 0; i < seconds(LIMITS.hotPotatoSeconds) - 30; i++) world.step([{ ...NO_INPUT, x: i % 120 < 60 ? 1 : -1 }]);
+    expect(world.snapshot().egg.held).toBe(true);
+    for (let i = 0; i < 60; i++) world.step([{ ...NO_INPUT, x: 1 }]);
+    expect(world.snapshot().egg.held).toBe(false);
+  });
+
+  it("hot potato: making progress towards the tower keeps the egg", async () => {
+    await make();
+    run(world, NO_INPUT, 30);
+    walkTo(world, MAP.eggSpawn[0], MAP.eggSpawn[2], 1.3);
+    world.step([{ ...NO_INPUT, grab: true }]);
+    // Creep towards the tower at ~0.25 m/s for 12 s (more than the hot-potato time) without reaching step 1.
+    const z0 = me(world).z;
+    for (let i = 0; i < seconds(12); i++) world.step([{ ...NO_INPUT, z: i % 20 === 0 ? -1 : 0 }]);
+    expect(z0 - me(world).z).toBeGreaterThan(2); // really moved closer the whole time
+    expect(me(world).z).toBeGreaterThan(2); // and never got stuck against the step
+    expect(world.snapshot().egg.held).toBe(true);
+  });
+
+  it("an egg lost outside the arena returns to its spawn after 5 s (C2/C3)", async () => {
+    await make({ eggAt: [0, 0.5, 13.5] }); // past the south wall: it falls off the world
+    run(world, NO_INPUT, seconds(LIMITS.eggReturnSeconds) + 60);
+    const e = world.snapshot().egg;
+    expect(e.x).toBeCloseTo(MAP.eggSpawn[0], 0);
+    expect(e.z).toBeCloseTo(MAP.eggSpawn[2], 0);
+    expect(e.y).toBeGreaterThan(0);
+  });
+
+  it("putting the egg down facing a wall never places it inside the wall (C3)", async () => {
+    await make();
+    run(world, NO_INPUT, 30);
+    walkTo(world, MAP.eggSpawn[0], MAP.eggSpawn[2], 1.3);
+    world.step([{ ...NO_INPUT, grab: true }]);
+    run(world, { ...NO_INPUT, x: 1 }, 240); // press into the east wall
+    world.step([{ ...NO_INPUT, x: 1, grab: true }]);
+    run(world, NO_INPUT, 120);
+    const e = world.snapshot().egg;
+    expect(Math.abs(e.x)).toBeLessThan(12);
+    expect(e.y).toBeGreaterThan(0);
+  });
+
+  it("AFK: 30 s without input turns a player into a ghost others walk through (C4)", async () => {
+    await make({ players: 2 });
+    for (let i = 0; i < seconds(LIMITS.afkSeconds) + 5; i++) world.step([{ ...NO_INPUT, jump: i % 90 === 0 }, NO_INPUT]);
+    const [me0, ghost] = world.snapshot().players;
+    expect([me0.afk, ghost.afk]).toEqual([false, true]);
+    // Walk straight through the ghost's spot.
+    for (let i = 0; i < 120; i++) world.step([{ ...NO_INPUT, x: 1 }, NO_INPUT]);
+    expect(me(world).x).toBeGreaterThan(ghost.x + 1);
+  });
+
+  it("AFK: laws skip a ghost, and any input brings the player back", async () => {
+    await make({ players: 2, laws: [makeLaw("touch-red", "slow", "all")] });
+    for (let i = 0; i < seconds(LIMITS.afkSeconds) + 5; i++) world.step([{ ...NO_INPUT, jump: i % 90 === 0 }, NO_INPUT]);
+    const [tx, tz] = MAP.tiles.find((t) => t.color === "red")!.at;
+    for (let i = 0; i < 600 && !me(world).glyphs.length; i++) {
+      const p = me(world);
+      world.step([{ x: tx - p.x, z: tz - p.z, jump: false, grab: false }, NO_INPUT]);
+    }
+    const [p0, p1] = world.snapshot().players;
+    expect(p0.glyphs).toEqual(["speed"]);
+    expect(p1.glyphs).toEqual([]); // the ghost was not hit
+    world.step([NO_INPUT, { ...NO_INPUT, x: 1 }]);
+    expect(world.snapshot().players[1].afk).toBe(false);
+  });
+
+  it("AFK: a ghost holding the egg drops it", async () => {
+    await make();
+    run(world, NO_INPUT, 30);
+    walkTo(world, MAP.eggSpawn[0], MAP.eggSpawn[2], 1.3);
+    world.step([{ ...NO_INPUT, grab: true }]);
+    // Hot potato would also drop it at 10 s, so this checks the state, not the timing.
+    run(world, NO_INPUT, seconds(LIMITS.afkSeconds) + 5);
+    expect(world.snapshot().egg.held).toBe(false);
+    expect(me(world).afk).toBe(true);
+  });
+});
+
 describe("laws in the world", () => {
   it("jump → shrink: the player gets smaller and keeps their feet on the floor", async () => {
     await make({ laws: [makeLaw("jump", "shrink", "self")] });

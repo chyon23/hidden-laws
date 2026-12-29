@@ -13,7 +13,13 @@ export const LIMITS = {
   hitWindowSeconds: 10,
   hitsBeforeShield: 3,
   shieldSeconds: 5,
+  /** Holding the egg this long without getting it at least `hotPotatoMetres` closer to the tower top makes it slip (C1). */
   hotPotatoSeconds: 10,
+  hotPotatoMetres: 0.5,
+  /** An egg outside the walls or below the floor this long goes back to its spawn (C2/C3). */
+  eggReturnSeconds: 5,
+  /** No input this long turns a player into a ghost until they move again (C4). */
+  afkSeconds: 30,
   // Trigger thresholds
   stillSeconds: 3,
   nearDistance: 1.2,

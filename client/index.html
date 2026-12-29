@@ -27,6 +27,7 @@
       transition: transform 0.5s cubic-bezier(0.2, 1.6, 0.4, 1), opacity 0.3s; pointer-events: none;
     }
     #banner.show { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+    #afk { position: fixed; left: 50%; top: 22%; transform: translateX(-50%); pointer-events: none; }
     .left { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
     #effects { display: flex; gap: 6px; }
     .chip {
@@ -68,6 +69,7 @@
     <div class="pill keys"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> হাঁটা · <kbd>Space</kbd> লাফ · <kbd>E</kbd> ডিম ধরা/রাখা</div>
   </div>
   <div id="picker" role="group" aria-label="চরিত্র বাছাই"></div>
+  <div id="afk" class="pill" hidden>অনেকক্ষণ নড়োনি, তাই তুমি এখন ভূত 👻 যেকোনো কি চাপলেই ফিরে আসবে</div>
   <div id="banner">লক্ষ্য পূরণ! 🎉</div>
   <script type="module" src="./main.ts"></script>
 </body>

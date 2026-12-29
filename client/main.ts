@@ -120,6 +120,7 @@ resize();
 // Effect chips: which kind of law is acting on you right now — never which law or whose.
 const GLYPH_LABEL: Record<Glyph, string> = { size: "আকার", speed: "গতি", movement: "নড়াচড়া", control: "নিয়ন্ত্রণ", sleep: "ঘুম" };
 const chips = document.getElementById("effects")!;
+const afkNote = document.getElementById("afk")!;
 let shownGlyphs = "";
 function showEffects(glyphs: Glyph[]) {
   const k = glyphs.join(",");
@@ -165,6 +166,8 @@ renderer.setAnimationLoop((now) => {
   egg.position.set(s.egg.x, s.egg.y, s.egg.z);
   egg.quaternion.set(s.egg.qx, s.egg.qy, s.egg.qz, s.egg.qw);
   showEffects(me.glyphs);
+  afkNote.hidden = !me.afk;
+  avatar.root.visible = !me.afk || Math.floor(now / 250) % 2 === 0; // a ghost flickers
 
   camGoal.set(me.x, me.y, me.z).add(CAM_OFFSET);
   camera.position.lerp(camGoal, 1 - Math.exp(-dt * 5));

@@ -49,6 +49,8 @@ export interface PlayerSnapshot {
   asleep: boolean;
   /** Kinds of effect active right now — what the HUD shows, never which law or whose. */
   glyphs: Glyph[];
+  /** Away from keyboard: a ghost others walk through; laws skip them (C4). */
+  afk: boolean;
 }
 
 export interface Snapshot {
@@ -66,11 +68,13 @@ export interface WorldOptions {
   /** Author of each law; -1 for the ghost law. */
   authors?: number[];
   seed?: number;
+  /** Where the egg starts (defaults to the map's egg spawn); for tests and bot scenarios. */
+  eggAt?: [number, number, number];
 }
 
 let rapierReady: Promise<void> | undefined;
 
-export async function createWorld({ players: count = 1, laws = [], authors, seed = 1 }: WorldOptions = {}) {
+export async function createWorld({ players: count = 1, laws = [], authors, seed = 1, eggAt = MAP.eggSpawn }: WorldOptions = {}) {
   await (rapierReady ??= RAPIER.init());
   const rand = seeded(seed);
 
@@ -104,13 +108,15 @@ export async function createWorld({ players: count = 1, laws = [], authors, seed
       tile: null as string | null,
       back: false,
       near: false,
+      idleFor: 0,
+      afk: false,
     };
   });
   const playerHandles = new Set(players.map((p) => p.collider.handle));
 
   const eggBody = world.createRigidBody(
     RAPIER.RigidBodyDesc.dynamic()
-      .setTranslation(...MAP.eggSpawn)
+      .setTranslation(...eggAt)
       .setLinearDamping(0.5)
       .setAngularDamping(2)
       .setCcdEnabled(true),
@@ -123,7 +129,12 @@ export async function createWorld({ players: count = 1, laws = [], authors, seed
   const tower = MAP.boxes.find((b) => b.kind === "tower")!;
   const checkpoints = MAP.boxes.filter((b) => b.checkpoint);
 
+  const towerTop = { x: tower.center[0], y: topOf(tower) + EGG_RADIUS, z: tower.center[2] };
+  const eggToTower = (e: { x: number; y: number; z: number }) => Math.hypot(e.x - towerTop.x, e.y - towerTop.y, e.z - towerTop.z);
   let holder = -1;
+  let heldFor = 0; // seconds since the holder last made progress (hot potato)
+  let bestDist = Infinity;
+  let eggOutFor = 0;
   let checkpoint = 0;
   let goal = false;
   let steps = 0;
@@ -151,12 +162,19 @@ export async function createWorld({ players: count = 1, laws = [], authors, seed
     return hit;
   }
 
+  function eggBlocked(at: { x: number; y: number; z: number }) {
+    let hit = false;
+    world.intersectionsWithShape(at, { x: 0, y: 0, z: 0, w: 1 }, new RAPIER.Ball(EGG_RADIUS), () => ((hit = true), false), undefined, undefined, undefined, undefined, fixedOnly);
+    return hit;
+  }
+
   const floorBelow = (at: { x: number; y: number; z: number }, reach: number) =>
     !!world.castRay(new RAPIER.Ray(at, { x: 0, y: -1, z: 0 }), reach, true, undefined, undefined, undefined, undefined, solidOnly);
 
-  /** World veto for effects that need room (A8). Teleport also picks its landing spot here. */
+  /** World veto: nothing hits a ghost (C4); effects that need room must have it (A8). Teleport picks its spot here. */
   function canApply(i: number, effect: string) {
     const p = players[i];
+    if (p.afk) return false;
     const c = p.body.translation();
     if (effect === "grow") {
       const feet = c.y - CENTRE_TO_FEET * p.size;
@@ -189,7 +207,9 @@ export async function createWorld({ players: count = 1, laws = [], authors, seed
         y: at.y + 0.3,
         z: at.z + (dir * facing.z * DROP_DISTANCE) / len,
       };
-      if (floorBelow(spot, 1.6)) return spot; // floor no lower than the feet (+ a small step down)
+      // Floor no lower than the feet (+ a small step down), and not inside a wall or block:
+      // an egg placed inside a collider gets pushed out, possibly over the arena wall (C3).
+      if (floorBelow(spot, 1.6) && !eggBlocked(spot)) return spot;
     }
     return null;
   }
@@ -220,11 +240,33 @@ export async function createWorld({ players: count = 1, laws = [], authors, seed
     const next: { x: number; y: number; z: number }[] = [];
 
     players.forEach((p, i) => {
+      const input = inputs[i] ?? NO_INPUT;
+      // AFK (C4): no input for a while turns the player into a ghost; any input brings them back.
+      const active = input.x !== 0 || input.z !== 0 || input.jump || input.grab;
+      p.idleFor = active ? 0 : p.idleFor + STEP_SECONDS;
+      if (active && p.afk) {
+        p.afk = false;
+        p.collider.setEnabled(true);
+      } else if (!p.afk && p.idleFor >= LIMITS.afkSeconds) {
+        p.afk = true;
+        p.collider.setEnabled(false); // others walk through a ghost
+        if (holder === i) {
+          const c = p.body.translation();
+          release({ x: c.x, y: c.y + CARRY_HEIGHT * p.size, z: c.z });
+        }
+      }
+      if (p.afk) {
+        const c = p.body.translation();
+        p.body.setNextKinematicTranslation(c);
+        next.push({ x: c.x, y: c.y, z: c.z });
+        return;
+      }
+
       const m = engine.mods(i);
       resize(i, m.size);
       const c = p.body.translation();
 
-      let { x, z, jump, grab } = inputs[i] ?? NO_INPUT;
+      let { x, z, jump, grab } = input;
       if (m.asleep) (x = 0), (z = 0), (jump = false), (grab = false);
       if (m.reverse) (x = -x), (z = -z);
       const len = Math.hypot(x, z);
@@ -268,6 +310,8 @@ export async function createWorld({ players: count = 1, laws = [], authors, seed
           const e = eggBody.translation();
           if (Math.hypot(e.x - c.x, e.y - c.y, e.z - c.z) < GRAB_REACH) {
             holder = i;
+            heldFor = 0;
+            bestDist = eggToTower(e);
             eggBody.setBodyType(RAPIER.RigidBodyType.KinematicPositionBased, true);
             events.push({ trigger: "hold-egg", player: i });
           }
@@ -276,7 +320,16 @@ export async function createWorld({ players: count = 1, laws = [], authors, seed
     });
     if (holder >= 0) {
       const h = next[holder];
-      eggBody.setNextKinematicTranslation({ x: h.x, y: h.y + CARRY_HEIGHT * players[holder].size, z: h.z });
+      const carried = { x: h.x, y: h.y + CARRY_HEIGHT * players[holder].size, z: h.z };
+      eggBody.setNextKinematicTranslation(carried);
+      // Hot potato (C1): holding without bringing the egg closer to the tower top makes it slip.
+      const d = eggToTower(carried);
+      if (d <= bestDist - LIMITS.hotPotatoMetres) (bestDist = d), (heldFor = 0);
+      else heldFor += STEP_SECONDS;
+      if (heldFor >= LIMITS.hotPotatoSeconds) {
+        const spot = putDownSpot(holder, h); // mid-air: try again next step
+        if (spot) release(spot);
+      }
     }
 
     world.step();
@@ -288,7 +341,8 @@ export async function createWorld({ players: count = 1, laws = [], authors, seed
       const tile = feet < 0.25 ? MAP.tiles.find((t) => Math.hypot(c.x - t.at[0], c.z - t.at[1]) < t.radius)?.color ?? null : null;
       if (tile && tile !== p.tile) events.push({ trigger: `touch-${tile}`, player: i });
       p.tile = tile;
-      const near = next.some((o, j) => j !== i && Math.hypot(o.x - c.x, o.z - c.z) < LIMITS.nearDistance && Math.abs(o.y - c.y) < 1.5);
+      if (p.afk) return;
+      const near = next.some((o, j) => j !== i && !players[j].afk && Math.hypot(o.x - c.x, o.z - c.z) < LIMITS.nearDistance && Math.abs(o.y - c.y) < 1.5);
       if (near && !p.near) events.push({ trigger: "near-other", player: i });
       p.near = near;
     });
@@ -313,8 +367,16 @@ export async function createWorld({ players: count = 1, laws = [], authors, seed
       }
     }
 
-    // Progress: highest checkpoint the egg has been above; goal once it rests on the tower top.
+    // Egg return (C2/C3): outside the walls or under the floor for a while → back to its spawn.
     const e = eggBody.translation();
+    const lost = holder < 0 && (Math.abs(e.x) > 12.3 || Math.abs(e.z) > 12.3 || e.y < -1);
+    eggOutFor = lost ? eggOutFor + STEP_SECONDS : 0;
+    if (eggOutFor >= LIMITS.eggReturnSeconds) {
+      eggOutFor = 0;
+      release({ x: MAP.eggSpawn[0], y: MAP.eggSpawn[1], z: MAP.eggSpawn[2] });
+    }
+
+    // Progress: highest checkpoint the egg has been above; goal once it rests on the tower top.
     for (const b of checkpoints) {
       if (b.checkpoint! > checkpoint && isOver(b, e.x, e.z) && e.y > topOf(b)) checkpoint = b.checkpoint!;
     }
@@ -341,6 +403,7 @@ export async function createWorld({ players: count = 1, laws = [], authors, seed
           size: p.size,
           asleep: engine.mods(i).asleep,
           glyphs: engine.glyphs(i),
+          afk: p.afk,
         };
       }),
       egg: { x: e.x, y: e.y, z: e.z, qx: q.x, qy: q.y, qz: q.z, qw: q.w, held: holder >= 0, holder },
