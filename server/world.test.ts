@@ -30,7 +30,8 @@ function walkTo(w: World, x: number, z: number, near: number, jump = false, maxS
 /** The full scripted delivery: fetch the egg, climb, put it down on the tower. */
 function deliverEgg(w: World, maxClimbSteps = 1200) {
   run(w, NO_INPUT, 30);
-  walkTo(w, MAP.eggSpawn[0], MAP.eggSpawn[2], 1.3);
+  const egg = w.snapshot().egg;
+  walkTo(w, egg.x, egg.z, 1.3);
   w.step([{ ...NO_INPUT, grab: true }]);
   walkTo(w, 0, -9, 0.4, true, maxClimbSteps);
   run(w, NO_INPUT, 60);
@@ -350,5 +351,97 @@ describe("laws in the world", () => {
     });
     deliverEgg(world, 3000);
     expect(world.snapshot().score).toBe(1);
+  });
+});
+
+describe("challenge rules", () => {
+  it("fragile egg: a long fall cracks it and a new egg spawns", async () => {
+    await make({ eggAt: [6, 4, 6] }); // ≈ 3.6 m drop onto the floor
+    run(world, NO_INPUT, 90);
+    const s = world.snapshot();
+    expect(s.cracks).toBe(1);
+    expect(s.lastCrack!.x).toBeCloseTo(6, 0);
+    expect(Math.hypot(s.egg.x - MAP.eggSpawn[0], s.egg.z - MAP.eggSpawn[2])).toBeLessThan(0.5);
+  });
+
+  it("fragile egg: a short fall does not crack it", async () => {
+    await make({ eggAt: [6, 2, 6] }); // ≈ 1.6 m
+    run(world, NO_INPUT, 90);
+    expect(world.snapshot().cracks).toBe(0);
+    expect(world.snapshot().egg.x).toBeCloseTo(6, 0);
+  });
+
+  it("throw: the egg flies forward and survives landing on flat ground", async () => {
+    await make({ eggAt: [0, 0.4, 7] });
+    run(world, NO_INPUT, 30);
+    world.step([{ ...NO_INPUT, grab: true }]);
+    expect(world.snapshot().egg.holder).toBe(0);
+    world.step([{ ...NO_INPUT, throw: true }]); // facing -z by default
+    expect(world.snapshot().egg.held).toBe(false);
+    run(world, NO_INPUT, 120);
+    const s = world.snapshot();
+    expect(s.cracks).toBe(0);
+    expect(s.egg.z).toBeLessThan(8 - 3); // landed well ahead of the thrower
+  });
+
+  it("catch: a teammate in the egg's path catches it, and both count as carriers", async () => {
+    await make({ players: 2, eggAt: [0.8, 0.4, 8] }); // player 0 at x 0, player 1 at x -2
+    const both = (a: Input, n = 1) => {
+      for (let i = 0; i < n; i++) world.step([a, NO_INPUT]);
+    };
+    both(NO_INPUT, 30);
+    both({ ...NO_INPUT, grab: true });
+    both({ ...NO_INPUT, x: 1 }, 12); // step right a little …
+    both({ ...NO_INPUT, x: -0.02 }); // … and turn to face player 1
+    const gap = world.snapshot().players[0].x - world.snapshot().players[1].x;
+    expect(gap).toBeGreaterThan(2.6);
+    both({ ...NO_INPUT, throw: true });
+    both(NO_INPUT, 60);
+    const s = world.snapshot();
+    expect(s.egg.holder).toBe(1);
+    expect(s.carriers).toBe(2);
+  });
+
+  it("relay: an egg carried by two players scores 2 points, a solo egg 1", async () => {
+    await make({ players: 2 });
+    // Player 1 picks the egg up at the spawn and puts it down, then steps aside.
+    const as1 = (input: Input) => world.step([NO_INPUT, input]);
+    for (let i = 0; i < 600; i++) {
+      const p = world.snapshot().players[1];
+      const dx = MAP.eggSpawn[0] - p.x;
+      const dz = MAP.eggSpawn[2] - p.z;
+      if (Math.hypot(dx, dz) < 1.3) break;
+      as1({ x: dx, z: dz, jump: false, grab: false });
+    }
+    as1({ ...NO_INPUT, grab: true });
+    as1({ ...NO_INPUT, grab: true });
+    for (let i = 0; i < 60; i++) as1({ ...NO_INPUT, x: -1 });
+    expect(world.snapshot().carriers).toBe(1);
+
+    deliverEgg(world, 3000);
+    let s = world.snapshot();
+    expect(s.score).toBe(1);
+    expect(s.lastPoints).toBe(LIMITS.relayPoints);
+    expect(s.points).toBe(LIMITS.relayPoints);
+
+    deliverEgg(world, 3000); // player 0 alone this time
+    s = world.snapshot();
+    expect(s.score).toBe(2);
+    expect(s.lastPoints).toBe(1);
+    expect(s.points).toBe(LIMITS.relayPoints + 1);
+  });
+
+  it("storm: calm until the last minute, then wind pushes players and flips direction", async () => {
+    await make();
+    const hop: Input = { ...NO_INPUT, jump: true }; // input, so the player never goes AFK
+    run(world, hop, seconds(LIMITS.roundSeconds - LIMITS.stormSeconds) - 2);
+    expect(world.snapshot().wind).toBe(0);
+    run(world, hop, 4);
+    expect(world.snapshot().wind).toBe(LIMITS.windSpeed);
+    const x0 = me(world).x;
+    run(world, hop, seconds(2));
+    expect(me(world).x - x0).toBeGreaterThan(2); // ≈ 1.5 m/s for 2 s
+    run(world, hop, seconds(LIMITS.windFlipSeconds));
+    expect(world.snapshot().wind).toBe(-LIMITS.windSpeed);
   });
 });

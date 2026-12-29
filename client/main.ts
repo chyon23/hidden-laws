@@ -82,12 +82,14 @@ scene.add(blob);
 let groundY = 0;
 const effects = createEffects(scene);
 
-// Input: WASD / arrows to move, Space to jump, E to pick up or put down.
+// Input: WASD / arrows to move, Space to jump, E to pick up or put down, F to throw.
 const keys = new Set<string>();
 let grabQueued = false;
+let throwQueued = false;
 addEventListener("keydown", (e) => {
   keys.add(e.code);
   if (e.code === "KeyE" && !e.repeat) grabQueued = true;
+  if (e.code === "KeyF" && !e.repeat) throwQueued = true;
   if (e.code === "Space" || e.code.startsWith("Arrow")) e.preventDefault();
 });
 addEventListener("keyup", (e) => keys.delete(e.code));
@@ -100,8 +102,10 @@ function readInput(): Input {
     z: (held("KeyS", "ArrowDown") ? 1 : 0) - (held("KeyW", "ArrowUp") ? 1 : 0),
     jump: held("Space"),
     grab: grabQueued,
+    throw: throwQueued,
   };
   grabQueued = false;
+  throwQueued = false;
   return input;
 }
 
@@ -140,6 +144,9 @@ function showEffects(glyphs: Glyph[]) {
 let last = performance.now();
 let acc = 0;
 let shownScore = 0;
+let shownCracks = 0;
+let stormWarned = false;
+const windPill = document.getElementById("wind")!;
 let roundOver = false;
 let bannerHide: ReturnType<typeof setTimeout> | undefined;
 const timer = document.getElementById("timer")!;
@@ -184,7 +191,7 @@ renderer.setAnimationLoop((now) => {
   effects.update(dt);
   post.render();
 
-  const hud = `ডিম ${bn(s.score)} · চেকপয়েন্ট ${bn(s.checkpoint)}/৩`;
+  const hud = `পয়েন্ট ${bn(s.points)} · ডিম ${bn(s.score)} · চেকপয়েন্ট ${bn(s.checkpoint)}/৩${s.cracks ? ` · ফাটা ${bn(s.cracks)}` : ""}`;
   if (hud !== progress.textContent) {
     progress.textContent = hud;
     pop(progress);
@@ -198,17 +205,34 @@ renderer.setAnimationLoop((now) => {
 
   if (s.score > shownScore) {
     shownScore = s.score;
-    showBanner(`+১ ডিম! 🎉`);
-    clearTimeout(bannerHide);
-    bannerHide = setTimeout(() => banner.classList.remove("show"), 1400);
+    flash(s.lastPoints > 1 ? `রিলে! +${bn(s.lastPoints)} পয়েন্ট 🎉` : `+১ ডিম! 🎉`);
     cheer();
     const at = s.lastScore!;
     effects.confetti(new THREE.Vector3(at.x, at.y + 0.5, at.z));
   }
+  if (s.cracks > shownCracks) {
+    shownCracks = s.cracks;
+    flash("ডিম ফেটে গেল! 💥", true);
+    const at = s.lastCrack!;
+    effects.dust(new THREE.Vector3(at.x, at.y - 0.3, at.z));
+  }
+  // Storm: a warning 5 s before, then a pill showing which way the wind blows.
+  const stormIn = LIMITS.roundSeconds - LIMITS.stormSeconds - s.time;
+  if (stormIn <= 5 && stormIn > 0 && !stormWarned) {
+    stormWarned = true;
+    flash("ঝড় আসছে! 🌪️", true);
+  }
+  const windText = s.wind > 0 ? "ঝড় → ডানে ঠেলছে" : s.wind < 0 ? "← ঝড় বাঁয়ে ঠেলছে" : "";
+  if (windText !== windPill.textContent) {
+    windPill.textContent = windText;
+    windPill.hidden = !windText;
+    if (windText) pop(windPill);
+  }
   if (left === 0 && !roundOver) {
     roundOver = true;
     clearTimeout(bannerHide);
-    showBanner(`সময় শেষ! ${bn(s.score)}টা ডিম তোলা হয়েছে`);
+    banner.classList.remove("bad");
+    showBanner(`সময় শেষ! ${bn(s.points)} পয়েন্ট · ${bn(s.score)}টা ডিম`);
     again.hidden = false;
     again.focus();
   }
@@ -222,4 +246,11 @@ function pop(el: HTMLElement) {
 function showBanner(text: string) {
   banner.textContent = text;
   banner.classList.add("show");
+}
+/** A banner that hides itself; `bad` turns it red. */
+function flash(text: string, bad = false) {
+  banner.classList.toggle("bad", bad);
+  showBanner(text);
+  clearTimeout(bannerHide);
+  bannerHide = setTimeout(() => banner.classList.remove("show"), 1400);
 }

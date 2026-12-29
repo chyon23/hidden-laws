@@ -29,6 +29,8 @@ export interface MatchResult {
   helpless: number[];
   /** How often the egg left a holder's hands without them choosing to (hot potato, sleep). */
   slips: number;
+  /** Eggs that broke from a fall. */
+  cracks: number;
 }
 
 export interface MatchOptions {
@@ -62,9 +64,10 @@ export async function runMatch({ seed, players, laws, seconds = LIMITS.roundSeco
     const e = s.egg;
     const d = Math.hypot(e.x - towerTop.x, e.y - towerTop.y, e.z - towerTop.z);
     if (s.score > prev.score) (best = Infinity), (lastProgress = s.time); // a new egg starts from scratch
+    else if (s.cracks > prev.cracks) best = Infinity; // a cracked egg restarts, but that is not progress
     else if (d <= best - PROGRESS_METRES) (best = d), (lastProgress = s.time);
     longestStall = Math.max(longestStall, s.time - lastProgress);
-    if (prev.egg.holder >= 0 && e.holder < 0 && !inputs[prev.egg.holder].grab && s.score === prev.score) slips++;
+    if (prev.egg.holder >= 0 && e.holder < 0 && !inputs[prev.egg.holder].grab && s.score === prev.score && s.cracks === prev.cracks) slips++;
 
     s.players.forEach((p, i) => {
       const q = prev.players[i];
@@ -85,6 +88,7 @@ export async function runMatch({ seed, players, laws, seconds = LIMITS.roundSeco
     stalled: longestStall >= STALL_SECONDS,
     helpless: helplessSteps.map((h) => (h * STEP_SECONDS) / prev.time),
     slips,
+    cracks: prev.cracks,
   };
 }
 
@@ -122,6 +126,7 @@ export function summarise(results: MatchResult[]) {
     stallRate: results.filter((r) => r.stalled).length / results.length,
     helplessPlayers: results.flatMap((r) => r.helpless).filter((h) => h > 0.5).length,
     meanSlips: results.reduce((a, r) => a + r.slips, 0) / results.length,
+    meanCracks: results.reduce((a, r) => a + r.cracks, 0) / results.length,
     /** Laws whose rounds score least: the ones that make the game hardest. */
     hardestLaws: [...lawStats].sort((a, b) => a.meanEggs - b.meanEggs).slice(0, 12),
     stalledRounds: results.filter((r) => r.stalled),

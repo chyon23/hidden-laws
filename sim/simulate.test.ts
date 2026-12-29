@@ -44,6 +44,7 @@ describe.runIf(FULL)("full simulation", () => {
       `| Stalled (≥ 30 s no progress) | ${pct(s.stallRate)} |`,
       `| Players helpless > 50% of a round | ${s.helplessPlayers} |`,
       `| Egg slips per round (mean) | ${s.meanSlips.toFixed(2)} |`,
+      `| Cracked eggs per round (mean) | ${s.meanCracks.toFixed(2)} |`,
       "",
       `## Hardest laws (lowest mean eggs in rounds that had them; overall mean ${s.meanEggs.toFixed(1)})`,
       "",

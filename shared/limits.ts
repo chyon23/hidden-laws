@@ -34,6 +34,20 @@ export const LIMITS = {
   minGravity: 0.2,
   maxGravity: 2.5,
   teleportMetres: 3,
+  // Challenge rules
+  /** A loose egg hitting the floor faster than this cracks (≈ a 2.5 m fall) and a new one spawns. */
+  crackSpeed: 10,
+  /** Throwing: forward and upward speed. A throw on flat ground lands below crack speed. */
+  throwSpeed: 6,
+  throwUp: 4,
+  /** A flying egg this close to a player's hands is caught. */
+  catchReach: 1.1,
+  /** An egg carried by two or more players before it scores counts this many points (relay). */
+  relayPoints: 2,
+  /** Storm: the last this-many seconds, wind pushes players and the loose egg sideways. */
+  stormSeconds: 60,
+  windSpeed: 1.5,
+  windFlipSeconds: 10,
   minPlayers: 3,
   maxPlayers: 4,
 } as const;

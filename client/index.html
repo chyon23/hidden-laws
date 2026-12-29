@@ -59,6 +59,8 @@
     #picker kbd { position: absolute; top: -6px; right: -4px; min-width: 0; font-size: 10px; padding: 0 5px; }
     #timer { font-variant-numeric: tabular-nums; font-size: 22px; min-width: 64px; text-align: center; }
     #timer.hurry { background: #ef6f6c; color: #fff; }
+    #wind { background: #3d3466; color: #fff; font-size: 16px; }
+    #banner.bad { background: #ef6f6c; color: #fff; box-shadow: 0 12px 0 #c24e4b, 0 20px 40px rgb(43 37 70 / 0.25); }
     #again {
       position: fixed; left: 50%; top: calc(38% + 70px); transform: translateX(-50%);
       padding: 12px 28px; border: 0; border-radius: 16px; background: #2b2546; color: #fff;
@@ -72,11 +74,12 @@
 <body>
   <div class="hud">
     <div class="left">
-      <div id="progress" class="pill">ডিম ০ · চেকপয়েন্ট ০/৩</div>
+      <div id="progress" class="pill">পয়েন্ট ০ · ডিম ০ · চেকপয়েন্ট ০/৩</div>
+      <div id="wind" class="pill" hidden aria-live="polite"></div>
       <div id="effects" aria-live="polite" aria-label="তোমার ওপর চলা আইন"></div>
     </div>
     <div id="timer" class="pill" role="timer" aria-label="বাকি সময়">৩:০০</div>
-    <div class="pill keys"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> হাঁটা · <kbd>Space</kbd> লাফ · <kbd>E</kbd> ডিম ধরা/রাখা</div>
+    <div class="pill keys"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> হাঁটা · <kbd>Space</kbd> লাফ · <kbd>E</kbd> ডিম ধরা/রাখা · <kbd>F</kbd> ছুড়ে দেওয়া</div>
   </div>
   <div id="picker" role="group" aria-label="চরিত্র বাছাই"></div>
   <div id="afk" class="pill" hidden>অনেকক্ষণ নড়োনি, তাই তুমি এখন ভূত 👻 যেকোনো কি চাপলেই ফিরে আসবে</div>

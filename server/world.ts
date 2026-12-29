@@ -33,6 +33,8 @@ export interface Input {
   jump: boolean;
   /** True for one step to pick up or put down the egg. */
   grab: boolean;
+  /** True for one step to throw the held egg forward. */
+  throw?: boolean;
 }
 
 export const NO_INPUT: Input = { x: 0, z: 0, jump: false, grab: false };
@@ -60,8 +62,19 @@ export interface Snapshot {
   checkpoint: number;
   /** Eggs delivered to the tower top this round. */
   score: number;
+  /** Team points: 1 per egg, `relayPoints` for an egg carried by two or more players. */
+  points: number;
+  /** Points the last delivered egg earned (0 before the first). */
+  lastPoints: number;
   /** Where the last delivered egg rested (for the celebration); null before the first. */
   lastScore: { x: number; y: number; z: number } | null;
+  /** Eggs that cracked from a fall this round, and where the last one broke. */
+  cracks: number;
+  lastCrack: { x: number; y: number; z: number } | null;
+  /** Players who have carried the current egg (relay bonus when two or more). */
+  carriers: number;
+  /** Storm wind along x in m/s; 0 when calm. */
+  wind: number;
   time: number;
 }
 
@@ -140,7 +153,16 @@ export async function createWorld({ players: count = 1, laws = [], authors, seed
   let eggOutFor = 0;
   let checkpoint = 0;
   let score = 0;
+  let points = 0;
+  let lastPoints = 0;
   let lastScore: { x: number; y: number; z: number } | null = null;
+  let cracks = 0;
+  let lastCrack: { x: number; y: number; z: number } | null = null;
+  const carriers = new Set<number>();
+  let thrower = -1; // who threw the egg in flight, or -1
+  let thrownAt = 0;
+  let prevEggVy = 0;
+  let wind = 0;
   let steps = 0;
   let nextTimer = LIMITS.timerSeconds;
   const teleportTo = new Map<number, { x: number; y: number; z: number }>();
@@ -220,6 +242,8 @@ export async function createWorld({ players: count = 1, laws = [], authors, seed
 
   function release(at: { x: number; y: number; z: number }) {
     holder = -1;
+    thrower = -1;
+    prevEggVy = 0;
     eggBody.setBodyType(RAPIER.RigidBodyType.Dynamic, true);
     eggBody.setTranslation(at, true);
     eggBody.setLinvel({ x: 0, y: 0, z: 0 }, true);
@@ -237,11 +261,31 @@ export async function createWorld({ players: count = 1, laws = [], authors, seed
     p.size = size;
   }
 
+  /** A new egg at the spawn: the carried-by list and checkpoint start over. */
+  function respawnEgg() {
+    checkpoint = 0;
+    carriers.clear();
+    release({ x: MAP.eggSpawn[0], y: MAP.eggSpawn[1], z: MAP.eggSpawn[2] });
+  }
+
+  function take(i: number, events: TriggerEvent[]) {
+    holder = i;
+    thrower = -1;
+    heldFor = 0;
+    bestDist = eggToTower(eggBody.translation());
+    carriers.add(i);
+    eggBody.setBodyType(RAPIER.RigidBodyType.KinematicPositionBased, true);
+    events.push({ trigger: "hold-egg", player: i });
+  }
+
   function step(inputs: Input[]) {
     steps++;
     const now = steps * STEP_SECONDS;
     const events: TriggerEvent[] = [];
     const next: { x: number; y: number; z: number }[] = [];
+    // Storm: the last minute blows along x, flipping direction every few seconds.
+    const stormFor = now - (LIMITS.roundSeconds - LIMITS.stormSeconds);
+    wind = stormFor < 0 ? 0 : (Math.floor(stormFor / LIMITS.windFlipSeconds) % 2 ? -1 : 1) * LIMITS.windSpeed;
 
     players.forEach((p, i) => {
       const input = inputs[i] ?? NO_INPUT;
@@ -283,7 +327,7 @@ export async function createWorld({ players: count = 1, laws = [], authors, seed
         events.push({ trigger: "jump", player: i });
       }
       const speed = MOVE_SPEED * m.speed;
-      const desired = { x: x * speed * STEP_SECONDS, y: p.vy * STEP_SECONDS, z: z * speed * STEP_SECONDS };
+      const desired = { x: (x * speed + wind) * STEP_SECONDS, y: p.vy * STEP_SECONDS, z: z * speed * STEP_SECONDS };
       p.controller.computeColliderMovement(p.collider, desired, undefined, undefined, ignoreHeldEgg);
       const mv = p.controller.computedMovement();
       p.grounded = p.controller.computedGrounded();
@@ -305,20 +349,25 @@ export async function createWorld({ players: count = 1, laws = [], authors, seed
       if (back && !p.back) events.push({ trigger: "walk-back", player: i });
       p.back = back;
 
-      // Pick up / put down
-      if (grab) {
+      // Pick up / put down / throw
+      if (holder === i && input.throw && !m.asleep) {
+        const f = p.facing;
+        const fl = Math.hypot(f.x, f.z) || 1;
+        // Start just in front of the head so the egg clears the thrower's own capsule.
+        const from = { x: n.x + (f.x / fl) * 0.6, y: n.y + CARRY_HEIGHT * p.size, z: n.z + (f.z / fl) * 0.6 };
+        if (!eggBlocked(from)) {
+          release(from);
+          eggBody.setLinvel({ x: (f.x / fl) * LIMITS.throwSpeed, y: LIMITS.throwUp, z: (f.z / fl) * LIMITS.throwSpeed }, true);
+          thrower = i;
+          thrownAt = now;
+        }
+      } else if (grab) {
         if (holder === i) {
           const spot = putDownSpot(i, n);
           if (spot) release(spot);
         } else if (holder < 0) {
           const e = eggBody.translation();
-          if (Math.hypot(e.x - c.x, e.y - c.y, e.z - c.z) < GRAB_REACH) {
-            holder = i;
-            heldFor = 0;
-            bestDist = eggToTower(e);
-            eggBody.setBodyType(RAPIER.RigidBodyType.KinematicPositionBased, true);
-            events.push({ trigger: "hold-egg", player: i });
-          }
+          if (Math.hypot(e.x - c.x, e.y - c.y, e.z - c.z) < GRAB_REACH) take(i, events);
         }
       }
     });
@@ -336,7 +385,36 @@ export async function createWorld({ players: count = 1, laws = [], authors, seed
       }
     }
 
+    // The storm pushes a loose egg too (same acceleration as the wind speed, per second).
+    if (holder < 0 && wind) eggBody.applyImpulse({ x: eggBody.mass() * wind * STEP_SECONDS, y: 0, z: 0 }, true);
+
     world.step();
+
+    // Catch: a thrown egg flying past someone's hands is theirs (not the thrower's, for a moment).
+    if (holder < 0 && thrower >= 0) {
+      const e = eggBody.translation();
+      const v = eggBody.linvel();
+      const catcher = players.findIndex(
+        (p, j) =>
+          !p.afk &&
+          !engine.mods(j).asleep &&
+          (j !== thrower || now - thrownAt > 0.4) &&
+          Math.hypot(e.x - next[j].x, e.y - (next[j].y + CARRY_HEIGHT * p.size), e.z - next[j].z) < LIMITS.catchReach,
+      );
+      if (catcher >= 0) take(catcher, events);
+      else if (Math.hypot(v.x, v.y, v.z) < SETTLED_SPEED || now - thrownAt > 3) thrower = -1; // landed: a normal egg again
+    }
+
+    // Fragile egg: a loose egg that was falling fast and just stopped has hit something hard.
+    if (holder < 0) {
+      const vy = eggBody.linvel().y;
+      if (prevEggVy < -LIMITS.crackSpeed && vy > prevEggVy * 0.5) {
+        const e = eggBody.translation();
+        cracks++;
+        lastCrack = { x: e.x, y: e.y, z: e.z };
+        respawnEgg();
+      } else prevEggVy = vy;
+    } else prevEggVy = 0;
 
     // Tiles and closeness, measured after moving.
     players.forEach((p, i) => {
@@ -388,9 +466,10 @@ export async function createWorld({ players: count = 1, laws = [], authors, seed
     const v = eggBody.linvel();
     if (holder < 0 && isOver(tower, e.x, e.z) && e.y > topOf(tower) && Math.hypot(v.x, v.y, v.z) < SETTLED_SPEED) {
       score++;
-      checkpoint = 0;
+      lastPoints = carriers.size >= 2 ? LIMITS.relayPoints : 1;
+      points += lastPoints;
       lastScore = { x: e.x, y: e.y, z: e.z };
-      release({ x: MAP.eggSpawn[0], y: MAP.eggSpawn[1], z: MAP.eggSpawn[2] });
+      respawnEgg();
     }
   }
 
@@ -416,7 +495,13 @@ export async function createWorld({ players: count = 1, laws = [], authors, seed
       egg: { x: e.x, y: e.y, z: e.z, qx: q.x, qy: q.y, qz: q.z, qw: q.w, held: holder >= 0, holder },
       checkpoint,
       score,
+      points,
+      lastPoints,
       lastScore,
+      cracks,
+      lastCrack,
+      carriers: carriers.size,
+      wind,
       time: steps * STEP_SECONDS,
     };
   }
