@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { MAP } from "../shared/map";
 import { STEP_SECONDS, createWorld } from "../server/world";
-import type { Input } from "../server/world";
+import type { Input, Snapshot, World } from "../server/world";
 import { blobShadow, buildScene } from "./scene";
 import { createAvatar, createEgg } from "./avatar";
 import { CHARACTERS } from "./characters";
@@ -11,11 +11,15 @@ import { createPost } from "./post";
 import { makeLaw, toBengaliDigits } from "../shared/law";
 import { LIMITS } from "../shared/limits";
 import type { Glyph } from "../shared/cards";
+import type { RoomPlayer, ServerMsg } from "../shared/protocol";
+import { connect, serverUrl } from "./net";
+import type { Net } from "./net";
 
-// Sandbox laws for testing by hand until the card draft exists (phase 8), e.g.
-//   ?laws=jump.shrink.self,touch-red.reverse.self
-// Unknown cards are skipped with a console warning.
-const laws = (new URLSearchParams(location.search).get("laws") ?? "")
+// Two modes. Online (default): a lobby, then the server runs the world and we draw its snapshots.
+// Offline sandbox (?solo, or ?laws=jump.shrink.self,touch-red.reverse.self): the world runs here.
+const params = new URLSearchParams(location.search);
+const offline = params.has("solo") || params.has("laws");
+const sandboxLaws = (params.get("laws") ?? "")
   .split(",")
   .filter(Boolean)
   .flatMap((spec) => {
@@ -28,8 +32,11 @@ const laws = (new URLSearchParams(location.search).get("laws") ?? "")
     }
   });
 
-// shortcut: the client runs the physics world itself; phase 7 moves it to the server.
-const world = await createWorld({ laws });
+let world: World | null = offline ? await createWorld({ laws: sandboxLaws }) : null;
+let net: Net | null = null;
+let you = 0;
+let host = 0;
+let phase: "lobby" | "playing" | "over" = offline ? "playing" : "lobby";
 
 const renderer = new THREE.WebGLRenderer({ antialias: false }); // SMAA in the post stack instead
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
@@ -41,22 +48,38 @@ const CAM_OFFSET = new THREE.Vector3(0, 5.6, 9.5); // lower and further back: mo
 camera.position.set(...MAP.playerSpawn).add(CAM_OFFSET);
 const post = createPost(renderer, scene, camera);
 
-let avatar = createAvatar("bolu");
-scene.add(avatar.root);
-
-// Character picker: buttons in the HUD, or keys 1–9 and 0 for the tenth.
-const picker = document.getElementById("picker")!;
+// One avatar per player, rebuilt when the list of characters changes.
 const ids = Object.keys(CHARACTERS) as CharacterId[];
-function pick(id: CharacterId) {
-  scene.remove(avatar.root);
-  avatar.root.traverse((o) => {
+const isChar = (c: string): c is CharacterId => c in CHARACTERS;
+let avatars: { char: string; a: ReturnType<typeof createAvatar> }[] = [];
+function syncAvatars(chars: string[]) {
+  chars.forEach((char, i) => {
+    if (avatars[i]?.char === char) return;
+    if (avatars[i]) disposeAvatar(avatars[i].a);
+    const a = createAvatar(isChar(char) ? char : "robo");
+    scene.add(a.root);
+    avatars[i] = { char, a };
+  });
+  for (const extra of avatars.splice(chars.length)) disposeAvatar(extra.a);
+}
+function disposeAvatar(a: ReturnType<typeof createAvatar>) {
+  scene.remove(a.root);
+  a.root.traverse((o) => {
     if (!(o instanceof THREE.Mesh)) return;
     o.geometry.dispose();
     (o.material as THREE.Material).dispose(); // canvas textures stay; tiny, and swaps are rare
   });
-  avatar = createAvatar(id);
-  scene.add(avatar.root);
+}
+
+// Character picker: buttons in the HUD, or keys 1–9 and 0 for the tenth.
+const picker = document.getElementById("picker")!;
+let myChar: CharacterId = isChar(localStorage.getItem("hl-char") ?? "") ? (localStorage.getItem("hl-char") as CharacterId) : "bolu";
+function pick(id: CharacterId) {
+  myChar = id;
+  localStorage.setItem("hl-char", id);
   for (const b of picker.querySelectorAll("button")) b.setAttribute("aria-pressed", String(b.dataset.id === id));
+  if (net) net.send({ t: "char", char: id });
+  else if (offline) syncAvatars([id]);
 }
 for (const [i, id] of ids.entries()) {
   const c = CHARACTERS[id];
@@ -69,9 +92,9 @@ for (const [i, id] of ids.entries()) {
   });
   picker.append(b);
 }
-pick("bolu");
+pick(myChar);
 addEventListener("keydown", (e) => {
-  if (!/^[0-9]$/.test(e.key)) return;
+  if (!/^[0-9]$/.test(e.key) || e.target instanceof HTMLInputElement) return;
   const n = e.key === "0" ? 10 : Number(e.key);
   if (n <= ids.length) pick(ids[n - 1]);
 });
@@ -87,6 +110,7 @@ const keys = new Set<string>();
 let grabQueued = false;
 let throwQueued = false;
 addEventListener("keydown", (e) => {
+  if (e.target instanceof HTMLInputElement) return; // typing a name or code
   keys.add(e.code);
   if (e.code === "KeyE" && !e.repeat) grabQueued = true;
   if (e.code === "KeyF" && !e.repeat) throwQueued = true;
@@ -109,8 +133,10 @@ function readInput(): Input {
   return input;
 }
 
-const progress = document.getElementById("progress")!;
-const banner = document.getElementById("banner")!;
+const $ = (id: string) => document.getElementById(id)!;
+const progress = $("progress");
+const banner = $("banner");
+const lawPill = $("law");
 const bn = toBengaliDigits;
 
 function resize() {
@@ -124,8 +150,8 @@ resize();
 
 // Effect chips: which kind of law is acting on you right now — never which law or whose.
 const GLYPH_LABEL: Record<Glyph, string> = { size: "আকার", speed: "গতি", movement: "নড়াচড়া", control: "নিয়ন্ত্রণ", sleep: "ঘুম" };
-const chips = document.getElementById("effects")!;
-const afkNote = document.getElementById("afk")!;
+const chips = $("effects");
+const afkNote = $("afk");
 let shownGlyphs = "";
 function showEffects(glyphs: Glyph[]) {
   const k = glyphs.join(",");
@@ -141,17 +167,111 @@ function showEffects(glyphs: Glyph[]) {
   );
 }
 
+// ---- Lobby (online only) ----
+const lobby = $("lobby");
+const nameInput = $("name") as HTMLInputElement;
+const codeInput = $("code") as HTMLInputElement;
+const lobbyError = $("lobby-error");
+const roomBox = $("room");
+const joinBox = $("join");
+const startBtn = $("start") as HTMLButtonElement;
+nameInput.value = localStorage.getItem("hl-name") ?? "";
+
+function showLobbyError(msg: string) {
+  lobbyError.textContent = msg;
+  lobbyError.hidden = !msg;
+}
+
+async function enter(msg: { t: "create" } | { t: "join"; code: string }) {
+  const name = nameInput.value.trim();
+  if (!name) return showLobbyError("আগে একটা ডাকনাম লেখো");
+  localStorage.setItem("hl-name", name);
+  showLobbyError("");
+  if (!net) {
+    const n = connect(serverUrl(), onServer, () => {
+      net = null;
+      phase = "lobby";
+      lobby.hidden = false;
+      roomBox.hidden = true;
+      joinBox.hidden = false;
+      showLobbyError("সার্ভারের সঙ্গে সংযোগ কেটে গেছে");
+    });
+    try {
+      await n.opened;
+    } catch {
+      return showLobbyError("সার্ভারে পৌঁছানো যাচ্ছে না। সার্ভার চালু আছে তো? (npm run server)");
+    }
+    net = n;
+  }
+  net.send({ ...msg, name, char: myChar });
+}
+$("create").addEventListener("click", () => enter({ t: "create" }));
+$("join-btn").addEventListener("click", () => enter({ t: "join", code: codeInput.value }));
+codeInput.addEventListener("keydown", (e) => e.key === "Enter" && enter({ t: "join", code: codeInput.value }));
+startBtn.addEventListener("click", () => net?.send({ t: "start" }));
+
+function onServer(m: ServerMsg) {
+  if (m.t === "error") return showLobbyError(m.msg);
+  if (m.t === "law") {
+    lawPill.textContent = `তোমার গোপন আইন: ${m.sentence}`;
+    lawPill.hidden = false;
+    return;
+  }
+  if (m.t !== "room") return;
+  you = m.you;
+  host = m.host;
+  syncAvatars(m.players.map((p) => p.char));
+  renderRoom(m.code, m.players);
+  if (m.phase === "playing" && phase !== "playing") newRound();
+  phase = m.phase;
+  lobby.hidden = phase !== "lobby";
+  if (phase === "over") again.hidden = you !== host;
+}
+
+function renderRoom(code: string, players: RoomPlayer[]) {
+  joinBox.hidden = true;
+  roomBox.hidden = false;
+  $("room-code").textContent = code;
+  $("players").replaceChildren(
+    ...players.map((p, i) => {
+      const li = document.createElement("li");
+      li.textContent = `${p.name}${p.bot ? " 🤖" : ""}${i === host ? " · হোস্ট" : ""}${i === you ? " (তুমি)" : ""}`;
+      return li;
+    }),
+  );
+  startBtn.hidden = you !== host;
+  $("waiting").hidden = you === host;
+  const bots = LIMITS.minPlayers - players.length;
+  $("fill-note").textContent = bots > 0 ? `${bn(bots)}টা খালি জায়গা বট দিয়ে ভরবে` : "";
+}
+
+// ---- Round state ----
 let last = performance.now();
 let acc = 0;
 let shownScore = 0;
 let shownCracks = 0;
 let stormWarned = false;
-const windPill = document.getElementById("wind")!;
 let roundOver = false;
+const windPill = $("wind");
 let bannerHide: ReturnType<typeof setTimeout> | undefined;
-const timer = document.getElementById("timer")!;
-const again = document.getElementById("again")!;
-again.addEventListener("click", () => location.reload()); // a fresh round with the same sandbox laws
+const timer = $("timer");
+const again = $("again");
+again.addEventListener("click", () => {
+  if (offline) location.reload(); // a fresh round with the same sandbox laws
+  else net?.send({ t: "start" });
+});
+function newRound() {
+  net?.clearSnapshots();
+  shownScore = shownCracks = 0;
+  stormWarned = roundOver = false;
+  again.hidden = true;
+  banner.classList.remove("show");
+}
+if (offline) {
+  lobby.hidden = true;
+  syncAvatars([myChar]);
+}
+
 const camGoal = new THREE.Vector3();
 const lookAt = new THREE.Vector3();
 const feet = new THREE.Vector3();
@@ -159,17 +279,37 @@ const feet = new THREE.Vector3();
 renderer.setAnimationLoop((now) => {
   const dt = THREE.MathUtils.clamp((now - last) / 1000, 0, 0.1); // rAF time can be behind performance.now()
   last = now;
-  acc = Math.min(acc + dt, 0.25); // cap so a hidden tab doesn't fast-forward
-  // The round is over once the clock runs out: the world freezes, the scene keeps animating.
-  while (acc >= STEP_SECONDS && world.snapshot().time < LIMITS.roundSeconds) {
-    world.step([readInput()]);
-    acc -= STEP_SECONDS;
+
+  let s: Snapshot | null = null;
+  if (world) {
+    acc = Math.min(acc + dt, 0.25); // cap so a hidden tab doesn't fast-forward
+    // The round is over once the clock runs out: the world freezes, the scene keeps animating.
+    while (acc >= STEP_SECONDS && world.snapshot().time < LIMITS.roundSeconds) {
+      world.step([readInput()]);
+      acc -= STEP_SECONDS;
+    }
+    s = world.snapshot();
+  } else if (net) {
+    if (phase === "playing") net.input(readInput());
+    s = net.snapshot();
   }
 
-  const s = world.snapshot();
-  const me = s.players[0];
+  if (s) drawWorld(s, now, dt);
+  updateScene(now / 1000, dt);
+  effects.update(dt);
+  post.render();
+});
+
+function drawWorld(s: Snapshot, now: number, dt: number) {
+  s.players.forEach((p, i) => {
+    const a = avatars[i]?.a;
+    if (!a) return;
+    if (a.update(p, s.egg.holder === i, dt)) effects.dust(feet.set(p.x, p.y - 0.9 * p.size, p.z));
+    a.root.visible = !p.afk || Math.floor(now / 250) % 2 === 0; // a ghost flickers
+  });
+  const me = s.players[you];
+  if (!me) return;
   const feetY = me.y - 0.9 * me.size;
-  if (avatar.update(me, s.egg.holder === 0, dt)) effects.dust(feet.set(me.x, feetY, me.z));
   // Contact shadow stays on the last floor stood on and fades with height.
   if (me.grounded) groundY = feetY;
   const air = Math.max(0, feetY - groundY);
@@ -180,16 +320,11 @@ renderer.setAnimationLoop((now) => {
   egg.quaternion.set(s.egg.qx, s.egg.qy, s.egg.qz, s.egg.qw);
   showEffects(me.glyphs);
   afkNote.hidden = !me.afk;
-  avatar.root.visible = !me.afk || Math.floor(now / 250) % 2 === 0; // a ghost flickers
 
   camGoal.set(me.x, me.y, me.z).add(CAM_OFFSET);
   camera.position.lerp(camGoal, 1 - Math.exp(-dt * 5));
   lookAt.lerp(new THREE.Vector3(me.x, me.y + 0.8, me.z - 1.5), 1 - Math.exp(-dt * 8));
   camera.lookAt(lookAt);
-
-  updateScene(now / 1000, dt);
-  effects.update(dt);
-  post.render();
 
   const hud = `পয়েন্ট ${bn(s.points)} · ডিম ${bn(s.score)} · চেকপয়েন্ট ${bn(s.checkpoint)}/৩${s.cracks ? ` · ফাটা ${bn(s.cracks)}` : ""}`;
   if (hud !== progress.textContent) {
@@ -233,10 +368,10 @@ renderer.setAnimationLoop((now) => {
     clearTimeout(bannerHide);
     banner.classList.remove("bad");
     showBanner(`সময় শেষ! ${bn(s.points)} পয়েন্ট · ${bn(s.score)}টা ডিম`);
-    again.hidden = false;
-    again.focus();
+    again.hidden = !offline && you !== host;
+    if (!again.hidden) again.focus();
   }
-});
+}
 
 function pop(el: HTMLElement) {
   el.classList.remove("pop");
