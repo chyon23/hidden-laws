@@ -62,6 +62,42 @@ function syncAvatars(chars: string[]) {
   });
   for (const extra of avatars.splice(chars.length)) disposeAvatar(extra.a);
 }
+// Name tags over other players (never over yourself). Canvas text, so Bengali shapes correctly.
+let tags: { name: string; sprite: THREE.Sprite }[] = [];
+function syncTags(names: string[]) {
+  names.forEach((name, i) => {
+    if (tags[i]?.name === name) return;
+    if (tags[i]) disposeTag(tags[i].sprite);
+    const canvas = document.createElement("canvas");
+    const g = canvas.getContext("2d")!;
+    const font = `700 40px "Nirmala UI", "Noto Sans Bengali", system-ui, sans-serif`;
+    g.font = font;
+    canvas.width = Math.ceil(g.measureText(name).width) + 40;
+    canvas.height = 64;
+    g.font = font; // resizing the canvas resets its state
+    g.fillStyle = "rgb(43 37 70 / 0.78)";
+    g.beginPath();
+    g.roundRect(0, 0, canvas.width, canvas.height, 32);
+    g.fill();
+    g.fillStyle = "#fff";
+    g.textAlign = "center";
+    g.textBaseline = "middle";
+    g.fillText(name, canvas.width / 2, canvas.height / 2 + 2);
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthWrite: false, toneMapped: false }));
+    sprite.scale.set((0.32 * canvas.width) / canvas.height, 0.32, 1);
+    sprite.renderOrder = 10;
+    scene.add(sprite);
+    tags[i] = { name, sprite };
+  });
+  for (const extra of tags.splice(names.length)) disposeTag(extra.sprite);
+}
+function disposeTag(s: THREE.Sprite) {
+  scene.remove(s);
+  s.material.map?.dispose();
+  s.material.dispose();
+}
 function disposeAvatar(a: ReturnType<typeof createAvatar>) {
   scene.remove(a.root);
   a.root.traverse((o) => {
@@ -221,6 +257,7 @@ function onServer(m: ServerMsg) {
   you = m.you;
   host = m.host;
   syncAvatars(m.players.map((p) => p.char));
+  syncTags(m.players.map((p) => p.name));
   renderRoom(m.code, m.players);
   if (m.phase === "playing" && phase !== "playing") newRound();
   phase = m.phase;
@@ -306,6 +343,12 @@ function drawWorld(s: Snapshot, now: number, dt: number) {
     if (!a) return;
     if (a.update(p, s.egg.holder === i, dt)) effects.dust(feet.set(p.x, p.y - 0.9 * p.size, p.z));
     a.root.visible = !p.afk || Math.floor(now / 250) % 2 === 0; // a ghost flickers
+    const tag = tags[i]?.sprite;
+    if (tag) {
+      tag.visible = i !== you;
+      // Above the head, and above the egg when they carry it.
+      tag.position.set(p.x, p.y + 0.9 * p.size + (s.egg.holder === i ? 0.95 + 0.7 * p.size : 0.45), p.z);
+    }
   });
   const me = s.players[you];
   if (!me) return;
