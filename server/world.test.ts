@@ -47,7 +47,7 @@ describe("world", () => {
     expect(s.players[0].y).toBeCloseTo(0.9, 1);
     expect(s.egg.y).toBeCloseTo(0.35, 1);
     expect(s.checkpoint).toBe(0);
-    expect(s.goal).toBe(false);
+    expect(s.score).toBe(0);
   });
 
   it("jumps higher than one staircase step", async () => {
@@ -81,13 +81,25 @@ describe("world", () => {
     expect(s.egg.y).toBeGreaterThan(s.players[0].y + 1);
   });
 
-  it("a player can carry the egg up the staircase onto the tower", async () => {
+  it("a delivered egg scores, and a fresh egg appears at the spawn", async () => {
     await make();
     deliverEgg(world);
     const s = world.snapshot();
+    expect(s.score).toBe(1);
+    expect(s.lastScore!.y).toBeGreaterThan(4); // it scored on the tower top
     expect(s.egg.held).toBe(false);
-    expect(s.checkpoint).toBe(3);
-    expect(s.goal).toBe(true);
+    expect(s.egg.z).toBeCloseTo(MAP.eggSpawn[2], 0); // the next egg is back at the start
+    expect(s.checkpoint).toBe(0); // checkpoints are per egg
+  });
+
+  it("scores again with the second egg", async () => {
+    await make();
+    deliverEgg(world);
+    // Walk back down the stairs, stopping short of the new egg (at z = 4) so we don't kick it.
+    run(world, { ...NO_INPUT, z: 1 }, seconds(2.2));
+    expect(me(world).z).toBeLessThan(3);
+    deliverEgg(world);
+    expect(world.snapshot().score).toBe(2);
   });
 
   it("does not drop the egg off the tower when facing the edge", async () => {
@@ -101,7 +113,7 @@ describe("world", () => {
     expect(me(world).y).toBeGreaterThan(4.5);
     world.step([{ ...NO_INPUT, z: -0.2, grab: true }]);
     run(world, NO_INPUT, 120);
-    expect(world.snapshot().goal).toBe(true);
+    expect(world.snapshot().score).toBe(1);
   });
 
   it("keeps holding the egg when there is no floor in reach (mid-air)", async () => {
@@ -115,10 +127,10 @@ describe("world", () => {
     expect(world.snapshot().egg.held).toBe(true);
   });
 
-  it("does not count the goal while the egg is on the ground", async () => {
+  it("does not score while the egg is on the ground", async () => {
     await make();
     run(world, NO_INPUT, 300);
-    expect(world.snapshot().goal).toBe(false);
+    expect(world.snapshot().score).toBe(0);
   });
 
   it("spawns several players side by side", async () => {
@@ -127,6 +139,29 @@ describe("world", () => {
     const xs = world.snapshot().players.map((p) => Math.round(p.x) + 0); // + 0 turns -0 into 0
     expect(xs).toEqual([0, -2, 2]);
   });
+});
+
+describe("arena bounds", () => {
+  // Found by the bot simulation: from the 4 m tower top a player could jump over the 2 m north wall
+  // and fall forever, still holding the egg.
+  for (const laws of [[], [makeLaw("touch-green", "float", "all")]]) {
+    it(`nobody leaves the arena from the tower top${laws.length ? " (even floating)" : ""}`, async () => {
+      await make({ laws });
+      run(world, NO_INPUT, 30);
+      if (laws.length) {
+        // Step on a green tile to start floating (gravity × 0.25 → ~8 m jumps).
+        const [gx, gz] = MAP.tiles.find((t) => t.color === "green")!.at;
+        walkTo(world, gx, gz, 0.3);
+      }
+      walkTo(world, 0, 3, 0.4);
+      walkTo(world, 0, -9, 0.4, true);
+      // Run off the back of the tower, jumping, for 4 s.
+      run(world, { ...NO_INPUT, z: -1, jump: true }, seconds(4));
+      const p = me(world);
+      expect(p.z).toBeGreaterThan(-12);
+      expect(p.y).toBeGreaterThan(0);
+    });
+  }
 });
 
 describe("anti-grief", () => {
@@ -314,6 +349,6 @@ describe("laws in the world", () => {
       ],
     });
     deliverEgg(world, 3000);
-    expect(world.snapshot().goal).toBe(true);
+    expect(world.snapshot().score).toBe(1);
   });
 });

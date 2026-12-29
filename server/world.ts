@@ -56,9 +56,12 @@ export interface PlayerSnapshot {
 export interface Snapshot {
   players: PlayerSnapshot[];
   egg: { x: number; y: number; z: number; qx: number; qy: number; qz: number; qw: number; held: boolean; holder: number };
-  /** Highest checkpoint the egg has reached, 0–3. */
+  /** Highest checkpoint the current egg has reached, 0–3. */
   checkpoint: number;
-  goal: boolean;
+  /** Eggs delivered to the tower top this round. */
+  score: number;
+  /** Where the last delivered egg rested (for the celebration); null before the first. */
+  lastScore: { x: number; y: number; z: number } | null;
   time: number;
 }
 
@@ -136,7 +139,8 @@ export async function createWorld({ players: count = 1, laws = [], authors, seed
   let bestDist = Infinity;
   let eggOutFor = 0;
   let checkpoint = 0;
-  let goal = false;
+  let score = 0;
+  let lastScore: { x: number; y: number; z: number } | null = null;
   let steps = 0;
   let nextTimer = LIMITS.timerSeconds;
   const teleportTo = new Map<number, { x: number; y: number; z: number }>();
@@ -376,14 +380,17 @@ export async function createWorld({ players: count = 1, laws = [], authors, seed
       release({ x: MAP.eggSpawn[0], y: MAP.eggSpawn[1], z: MAP.eggSpawn[2] });
     }
 
-    // Progress: highest checkpoint the egg has been above; goal once it rests on the tower top.
+    // Progress: highest checkpoint this egg has been above. An egg resting on the tower top scores,
+    // and a new egg appears at the spawn, so laws keep mattering for the whole round.
     for (const b of checkpoints) {
       if (b.checkpoint! > checkpoint && isOver(b, e.x, e.z) && e.y > topOf(b)) checkpoint = b.checkpoint!;
     }
     const v = eggBody.linvel();
     if (holder < 0 && isOver(tower, e.x, e.z) && e.y > topOf(tower) && Math.hypot(v.x, v.y, v.z) < SETTLED_SPEED) {
-      goal = true;
-      checkpoint = 3;
+      score++;
+      checkpoint = 0;
+      lastScore = { x: e.x, y: e.y, z: e.z };
+      release({ x: MAP.eggSpawn[0], y: MAP.eggSpawn[1], z: MAP.eggSpawn[2] });
     }
   }
 
@@ -408,7 +415,8 @@ export async function createWorld({ players: count = 1, laws = [], authors, seed
       }),
       egg: { x: e.x, y: e.y, z: e.z, qx: q.x, qy: q.y, qz: q.z, qw: q.w, held: holder >= 0, holder },
       checkpoint,
-      goal,
+      score,
+      lastScore,
       time: steps * STEP_SECONDS,
     };
   }

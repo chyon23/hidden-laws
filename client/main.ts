@@ -8,7 +8,8 @@ import { CHARACTERS } from "./characters";
 import type { CharacterId } from "./characters";
 import { createEffects } from "./effects";
 import { createPost } from "./post";
-import { makeLaw } from "../shared/law";
+import { makeLaw, toBengaliDigits } from "../shared/law";
+import { LIMITS } from "../shared/limits";
 import type { Glyph } from "../shared/cards";
 
 // Sandbox laws for testing by hand until the card draft exists (phase 8), e.g.
@@ -106,7 +107,7 @@ function readInput(): Input {
 
 const progress = document.getElementById("progress")!;
 const banner = document.getElementById("banner")!;
-const BN = "০১২৩";
+const bn = toBengaliDigits;
 
 function resize() {
   renderer.setSize(innerWidth, innerHeight);
@@ -138,8 +139,12 @@ function showEffects(glyphs: Glyph[]) {
 
 let last = performance.now();
 let acc = 0;
-let goalShown = false;
-let shownCheckpoint = -1;
+let shownScore = 0;
+let roundOver = false;
+let bannerHide: ReturnType<typeof setTimeout> | undefined;
+const timer = document.getElementById("timer")!;
+const again = document.getElementById("again")!;
+again.addEventListener("click", () => location.reload()); // a fresh round with the same sandbox laws
 const camGoal = new THREE.Vector3();
 const lookAt = new THREE.Vector3();
 const feet = new THREE.Vector3();
@@ -148,7 +153,8 @@ renderer.setAnimationLoop((now) => {
   const dt = THREE.MathUtils.clamp((now - last) / 1000, 0, 0.1); // rAF time can be behind performance.now()
   last = now;
   acc = Math.min(acc + dt, 0.25); // cap so a hidden tab doesn't fast-forward
-  while (acc >= STEP_SECONDS) {
+  // The round is over once the clock runs out: the world freezes, the scene keeps animating.
+  while (acc >= STEP_SECONDS && world.snapshot().time < LIMITS.roundSeconds) {
     world.step([readInput()]);
     acc -= STEP_SECONDS;
   }
@@ -178,17 +184,42 @@ renderer.setAnimationLoop((now) => {
   effects.update(dt);
   post.render();
 
-  if (s.checkpoint !== shownCheckpoint) {
-    shownCheckpoint = s.checkpoint;
-    progress.textContent = `চেকপয়েন্ট ${BN[s.checkpoint]}/৩`;
-    progress.classList.remove("pop");
-    void progress.offsetWidth; // restart the CSS animation
-    progress.classList.add("pop");
+  const hud = `ডিম ${bn(s.score)} · চেকপয়েন্ট ${bn(s.checkpoint)}/৩`;
+  if (hud !== progress.textContent) {
+    progress.textContent = hud;
+    pop(progress);
   }
-  if (s.goal && !goalShown) {
-    goalShown = true;
-    banner.classList.add("show");
+  const left = Math.max(0, Math.ceil(LIMITS.roundSeconds - s.time));
+  const clock = `${bn(Math.floor(left / 60))}:${bn(left % 60).padStart(2, "০")}`;
+  if (clock !== timer.textContent) {
+    timer.textContent = clock;
+    timer.classList.toggle("hurry", left <= 10);
+  }
+
+  if (s.score > shownScore) {
+    shownScore = s.score;
+    showBanner(`+১ ডিম! 🎉`);
+    clearTimeout(bannerHide);
+    bannerHide = setTimeout(() => banner.classList.remove("show"), 1400);
     cheer();
-    effects.confetti(new THREE.Vector3(s.egg.x, s.egg.y + 0.5, s.egg.z));
+    const at = s.lastScore!;
+    effects.confetti(new THREE.Vector3(at.x, at.y + 0.5, at.z));
+  }
+  if (left === 0 && !roundOver) {
+    roundOver = true;
+    clearTimeout(bannerHide);
+    showBanner(`সময় শেষ! ${bn(s.score)}টা ডিম তোলা হয়েছে`);
+    again.hidden = false;
+    again.focus();
   }
 });
+
+function pop(el: HTMLElement) {
+  el.classList.remove("pop");
+  void el.offsetWidth; // restart the CSS animation
+  el.classList.add("pop");
+}
+function showBanner(text: string) {
+  banner.textContent = text;
+  banner.classList.add("show");
+}

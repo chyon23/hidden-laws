@@ -1,5 +1,7 @@
 // Every rule limit lives here; server and client both read these values.
 export const LIMITS = {
+  /** One round: deliver as many eggs as possible in this time. */
+  roundSeconds: 180,
   maxEffectSeconds: 5,
   reducedEffectSeconds: 3,
   sleepSeconds: 2,

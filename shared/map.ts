@@ -21,7 +21,9 @@ export interface MapTile {
   radius: number;
 }
 
-const WALL_H = 1;
+// Wall colliders are 30 m tall invisible barriers (the client draws 1 m bumpers): the tower top is 4 m
+// and a float-law jump reaches ~8 m, so a 2 m wall let players jump out of the arena (found by the bot sim).
+const WALL_H = 15;
 
 export const MAP = {
   /** Ground is 24 × 24 m, top surface at y = 0. */
