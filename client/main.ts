@@ -13,6 +13,8 @@ import { LIMITS } from "../shared/limits";
 import type { Glyph } from "../shared/cards";
 import type { ClientMsg, Phase, RoomPlayer, ServerMsg } from "../shared/protocol";
 import { showDraft, showFinal, showJudge, showReveal } from "./screens";
+import { sound } from "./sound";
+import { createTouch } from "./touch";
 import { connect, serverUrl } from "./net";
 import type { Net } from "./net";
 
@@ -140,6 +142,9 @@ scene.add(egg);
 const blob = blobShadow();
 scene.add(blob);
 let groundY = 0;
+// Last frame, for sounds.
+let prevMe: Snapshot["players"][number] | null = null;
+let prevHolder = -1;
 const effects = createEffects(scene);
 
 // Input: WASD / arrows to move, Space to jump, E to pick up or put down, F to throw.
@@ -150,18 +155,35 @@ addEventListener("keydown", (e) => {
   if (e.target instanceof HTMLInputElement) return; // typing a name or code
   keys.add(e.code);
   if (e.code === "KeyE" && !e.repeat) grabQueued = true;
-  if (e.code === "KeyF" && !e.repeat) throwQueued = true;
+  if (e.code === "KeyF" && !e.repeat) throwEgg();
+  if (e.code === "KeyM" && !e.repeat) toggleMute();
   if (e.code === "Space" || e.code.startsWith("Arrow")) e.preventDefault();
 });
 addEventListener("keyup", (e) => keys.delete(e.code));
 addEventListener("blur", () => keys.clear());
 
+function throwEgg() {
+  throwQueued = true;
+  if (prevHolder === you) sound.throw(); // at once, not after the server round trip
+}
+const muteBtn = document.getElementById("mute")!;
+function toggleMute() {
+  const m = sound.toggle();
+  muteBtn.textContent = m ? "🔇" : "🔊";
+  muteBtn.setAttribute("aria-pressed", String(m));
+}
+muteBtn.textContent = sound.muted ? "🔇" : "🔊";
+muteBtn.setAttribute("aria-pressed", String(sound.muted));
+muteBtn.addEventListener("click", () => (toggleMute(), muteBtn.blur()));
+
+const touch = createTouch({ grab: () => (grabQueued = true), throw: throwEgg });
 const held = (...codes: string[]) => codes.some((c) => keys.has(c));
 function readInput(): Input {
+  const clamp = (v: number) => Math.max(-1, Math.min(1, v));
   const input: Input = {
-    x: (held("KeyD", "ArrowRight") ? 1 : 0) - (held("KeyA", "ArrowLeft") ? 1 : 0),
-    z: (held("KeyS", "ArrowDown") ? 1 : 0) - (held("KeyW", "ArrowUp") ? 1 : 0),
-    jump: held("Space"),
+    x: clamp((held("KeyD", "ArrowRight") ? 1 : 0) - (held("KeyA", "ArrowLeft") ? 1 : 0) + touch.x),
+    z: clamp((held("KeyS", "ArrowDown") ? 1 : 0) - (held("KeyW", "ArrowUp") ? 1 : 0) + touch.z),
+    jump: held("Space") || touch.jump,
     grab: grabQueued,
     throw: throwQueued,
   };
@@ -229,6 +251,7 @@ async function enter(msg: { t: "create" } | { t: "join"; code: string }) {
       net = null;
       phase = "lobby";
       lobby.hidden = false;
+      document.body.classList.add("in-lobby");
       panel.hidden = true;
       roomBox.hidden = true;
       joinBox.hidden = false;
@@ -295,7 +318,8 @@ function onServer(m: ServerMsg) {
   if (m.phase === "final" && phase !== "final") showFinal(panel, lastReveal?.totals ?? [], players, you, you === host, send);
   phase = m.phase;
   lobby.hidden = phase !== "lobby";
-  panel.hidden = !["draft", "judge", "reveal", "final"].includes(phase);
+  document.body.classList.toggle("in-lobby", phase === "lobby");
+  panel.hidden =!["draft", "judge", "reveal", "final"].includes(phase);
   lawPill.hidden = phase !== "playing" || !lawPill.textContent;
   timer.hidden = phase !== "playing" && phase !== "lobby"; // the round pill sits there between rounds
   chips.hidden = phase !== "playing";
@@ -351,6 +375,7 @@ function newRound() {
 }
 if (offline) {
   lobby.hidden = true;
+  document.body.classList.remove("in-lobby");
   syncAvatars([myChar]);
 }
 
@@ -387,7 +412,10 @@ function drawWorld(s: Snapshot, now: number, dt: number) {
   s.players.forEach((p, i) => {
     const a = avatars[i]?.a;
     if (!a) return;
-    if (a.update(p, s.egg.holder === i, dt)) effects.dust(feet.set(p.x, p.y - 0.9 * p.size, p.z));
+    if (a.update(p, s.egg.holder === i, dt)) {
+      effects.dust(feet.set(p.x, p.y - 0.9 * p.size, p.z));
+      if (i === you) sound.land();
+    }
     a.root.visible = !p.afk || Math.floor(now / 250) % 2 === 0; // a ghost flickers
     const tag = tags[i]?.sprite;
     if (tag) {
@@ -398,6 +426,14 @@ function drawWorld(s: Snapshot, now: number, dt: number) {
   });
   const me = s.players[you];
   if (!me) return;
+  // Sounds for what happened to you since the last frame.
+  if (prevMe) {
+    if (prevMe.grounded && !me.grounded && me.y > prevMe.y) sound.jump();
+    if (me.glyphs.length > prevMe.glyphs.length) sound.effect();
+  }
+  if (s.egg.holder === you && prevHolder !== you) sound.pickup();
+  prevMe = me;
+  prevHolder = s.egg.holder;
   const feetY = me.y - 0.9 * me.size;
   // Contact shadow stays on the last floor stood on and fades with height.
   if (me.grounded) groundY = feetY;
@@ -427,18 +463,21 @@ function drawWorld(s: Snapshot, now: number, dt: number) {
   if (clock !== timer.textContent) {
     timer.textContent = clock;
     timer.classList.toggle("hurry", left <= 10);
+    if (left <= 10 && left > 0) sound.tick();
   }
 
   if (s.score > shownScore) {
     shownScore = s.score;
     flash(s.lastPoints > 1 ? `রিলে! +${bn(s.lastPoints)} পয়েন্ট 🎉` : `+১ ডিম! 🎉`);
     cheer();
+    sound.score();
     const at = s.lastScore!;
     effects.confetti(new THREE.Vector3(at.x, at.y + 0.5, at.z));
   }
   if (s.cracks > shownCracks) {
     shownCracks = s.cracks;
     flash("ডিম ফেটে গেল! 💥", true);
+    sound.crack();
     const at = s.lastCrack!;
     effects.dust(new THREE.Vector3(at.x, at.y - 0.3, at.z));
   }
@@ -447,6 +486,7 @@ function drawWorld(s: Snapshot, now: number, dt: number) {
   if (stormIn <= 5 && stormIn > 0 && !stormWarned) {
     stormWarned = true;
     flash("ঝড় আসছে! 🌪️", true);
+    sound.storm();
   }
   const windText = s.wind > 0 ? "ঝড় → ডানে ঠেলছে" : s.wind < 0 ? "← ঝড় বাঁয়ে ঠেলছে" : "";
   if (windText !== windPill.textContent) {

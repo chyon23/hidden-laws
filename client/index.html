@@ -132,12 +132,47 @@
     #panel th, #panel td { padding: 6px 8px; text-align: left; border-bottom: 1px solid #ece8fb; }
     #panel tr.you td, #panel ol.standings li.you { font-weight: 800; }
     #panel ol.standings li { display: flex; justify-content: space-between; font-size: 18px; }
+    #mute { position: fixed; right: 16px; top: 74px; border: 0; font-size: 18px; cursor: pointer; padding: 8px 12px; }
+    #mute:focus-visible { outline: 3px solid #4d7cfe; outline-offset: 2px; }
+    #touch[hidden] { display: none; }
+    #touch { position: fixed; inset: auto 0 0 0; height: 0; z-index: 1; }
+    #stick {
+      position: fixed; left: 24px; bottom: 28px; width: 136px; height: 136px; border-radius: 50%;
+      background: rgb(255 255 255 / 0.35); border: 3px solid rgb(255 255 255 / 0.8); touch-action: none;
+    }
+    #knob {
+      position: absolute; left: 50%; top: 50%; width: 60px; height: 60px; margin: -30px; border-radius: 50%;
+      background: rgb(43 37 70 / 0.75); pointer-events: none;
+    }
+    #touch-buttons { position: fixed; right: 20px; bottom: 28px; display: grid; grid-template-columns: auto auto; gap: 12px; align-items: end; }
+    #touch-buttons button {
+      width: 76px; height: 76px; border-radius: 50%; border: 0; touch-action: none; user-select: none; -webkit-user-select: none;
+      font: 800 17px "Nirmala UI", "Noto Sans Bengali", sans-serif; color: #fff; background: rgb(43 37 70 / 0.78);
+      box-shadow: 0 5px 0 rgb(20 16 43 / 0.6);
+    }
+    #touch-buttons button:active { transform: translateY(3px); box-shadow: 0 2px 0 rgb(20 16 43 / 0.6); }
+    #t-jump { grid-column: 1 / span 2; justify-self: end; width: 92px !important; height: 92px !important; background: #ef6f6c !important; }
+    /* On touch screens the controls take the bottom: tuck the keyboard help and character picker away. */
+    body.touch .keys { display: none; }
+    body.touch #picker { display: none; }
+    body.touch #law { bottom: 190px; }
+    body.in-lobby #picker { display: flex !important; bottom: 8px; }
+    body.in-lobby #touch { display: none; }
+    @media (max-width: 700px) {
+      .pill { padding: 7px 12px; font-size: 14px; }
+      .hud { inset: 10px 10px auto 10px; }
+      #timer { font-size: 17px; min-width: 52px; }
+      #phase, #mute { top: 56px; }
+      #banner { font-size: 24px; padding: 14px 22px; }
+      #picker { display: none; }
+      .keys { display: none; }
+    }
     #join { display: flex; flex-direction: column; gap: 10px; }
     #room { display: flex; flex-direction: column; gap: 8px; }
     @media (prefers-reduced-motion: reduce) { .pop { animation: none; } #banner { transition: opacity 0.3s; } }
   </style>
 </head>
-<body>
+<body class="in-lobby">
   <div class="hud">
     <div class="left">
       <div id="progress" class="pill">পয়েন্ট ০ · ডিম ০ · চেকপয়েন্ট ০/৩</div>
@@ -149,6 +184,15 @@
   </div>
   <div id="picker" role="group" aria-label="চরিত্র বাছাই"></div>
   <div id="afk" class="pill" hidden>অনেকক্ষণ নড়োনি, তাই তুমি এখন ভূত 👻 যেকোনো কি চাপলেই ফিরে আসবে</div>
+  <button id="mute" class="pill" aria-label="শব্দ বন্ধ / চালু (M)" title="শব্দ বন্ধ / চালু (M)">🔊</button>
+  <div id="touch" hidden>
+    <div id="stick" aria-hidden="true"><div id="knob"></div></div>
+    <div id="touch-buttons">
+      <button id="t-throw" aria-label="ডিম ছুড়ে দাও">ছোড়ো</button>
+      <button id="t-grab" aria-label="ডিম ধরো বা রাখো">ধরো</button>
+      <button id="t-jump" aria-label="লাফ দাও">লাফ</button>
+    </div>
+  </div>
   <div id="law" class="pill" hidden></div>
   <div id="phase" class="pill" hidden aria-live="polite"></div>
   <section id="panel" hidden aria-live="polite"></section>
