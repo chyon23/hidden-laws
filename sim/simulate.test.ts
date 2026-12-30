@@ -34,7 +34,7 @@ describe("bots", () => {
   it("play a few dealt rounds without crashing", async () => {
     for (let seed = 1; seed <= 4; seed++) {
       const r = await runMatch({ seed, seconds: 30 }); // a smoke test; `npm run sim` plays full rounds
-      expect(r.laws.length).toBe(r.players + 1);
+      expect(r.laws.length).toBe(r.players + (r.players <= 3 ? 2 : 1)); // ghosts: two with 3 players (B5)
     }
   }, 60_000);
 });

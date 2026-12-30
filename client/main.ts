@@ -11,7 +11,8 @@ import { createPost } from "./post";
 import { makeLaw, toBengaliDigits } from "../shared/law";
 import { LIMITS } from "../shared/limits";
 import type { Glyph } from "../shared/cards";
-import type { RoomPlayer, ServerMsg } from "../shared/protocol";
+import type { ClientMsg, Phase, RoomPlayer, ServerMsg } from "../shared/protocol";
+import { showDraft, showFinal, showJudge, showReveal } from "./screens";
 import { connect, serverUrl } from "./net";
 import type { Net } from "./net";
 
@@ -36,7 +37,7 @@ let world: World | null = offline ? await createWorld({ laws: sandboxLaws }) : n
 let net: Net | null = null;
 let you = 0;
 let host = 0;
-let phase: "lobby" | "playing" | "over" = offline ? "playing" : "lobby";
+let phase: Phase = offline ? "playing" : "lobby";
 
 const renderer = new THREE.WebGLRenderer({ antialias: false }); // SMAA in the post stack instead
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
@@ -228,6 +229,7 @@ async function enter(msg: { t: "create" } | { t: "join"; code: string }) {
       net = null;
       phase = "lobby";
       lobby.hidden = false;
+      panel.hidden = true;
       roomBox.hidden = true;
       joinBox.hidden = false;
       showLobbyError("সার্ভারের সঙ্গে সংযোগ কেটে গেছে");
@@ -246,24 +248,68 @@ $("join-btn").addEventListener("click", () => enter({ t: "join", code: codeInput
 codeInput.addEventListener("keydown", (e) => e.key === "Enter" && enter({ t: "join", code: codeInput.value }));
 startBtn.addEventListener("click", () => net?.send({ t: "start" }));
 
+// ---- Match screens (draft, judge, reveal, final) ----
+const panel = $("panel");
+const phasePill = $("phase");
+let players: RoomPlayer[] = [];
+let draft: ReturnType<typeof showDraft> | null = null;
+let lastReveal: Extract<ServerMsg, { t: "reveal" }> | null = null;
+let round = 0;
+let rounds: number = LIMITS.roundsPerMatch;
+let phaseEnds = 0;
+const send = (m: ClientMsg) => net?.send(m);
+const PHASE_NAME: Partial<Record<Phase, string>> = { draft: "আইন বাছাই", judge: "বিচার", reveal: "প্রকাশ" };
+
 function onServer(m: ServerMsg) {
-  if (m.t === "error") return showLobbyError(m.msg);
-  if (m.t === "law") {
-    lawPill.textContent = `তোমার গোপন আইন: ${m.sentence}`;
-    lawPill.hidden = false;
-    return;
+  switch (m.t) {
+    case "error":
+      return draft && phase === "draft" ? draft.error(m.msg) : showLobbyError(m.msg);
+    case "hand":
+      draft = showDraft(panel, m, send);
+      return;
+    case "law":
+      lawPill.textContent = `তোমার গোপন আইন: ${m.sentence}`;
+      lawPill.hidden = false;
+      draft?.picked(m.sentence);
+      return;
+    case "judge":
+      return showJudge(panel, m, players, you, send);
+    case "reveal":
+      lastReveal = m;
+      return showReveal(panel, m, players, you, you === host, round >= rounds, send);
+    case "room":
+      break;
+    default:
+      return;
   }
-  if (m.t !== "room") return;
   you = m.you;
   host = m.host;
+  players = m.players;
+  round = m.round;
+  rounds = m.rounds;
+  phaseEnds = performance.now() + m.secondsLeft * 1000;
   syncAvatars(m.players.map((p) => p.char));
   syncTags(m.players.map((p) => p.name));
   renderRoom(m.code, m.players);
   if (m.phase === "playing" && phase !== "playing") newRound();
+  if (m.phase === "final" && phase !== "final") showFinal(panel, lastReveal?.totals ?? [], players, you, you === host, send);
   phase = m.phase;
   lobby.hidden = phase !== "lobby";
-  if (phase === "over") again.hidden = you !== host;
+  panel.hidden = !["draft", "judge", "reveal", "final"].includes(phase);
+  lawPill.hidden = phase !== "playing" || !lawPill.textContent;
+  timer.hidden = phase !== "playing" && phase !== "lobby"; // the round pill sits there between rounds
+  chips.hidden = phase !== "playing";
+  if (phase === "lobby" || phase === "final") draft = null;
 }
+
+/** "রাউন্ড ২/৫ · বিচার · ০:৩১" while between rounds. */
+function updatePhasePill() {
+  const name = PHASE_NAME[phase];
+  const text = name && !offline ? `রাউন্ড ${bn(round)}/${bn(rounds)} · ${name} · ${clockText(Math.max(0, Math.ceil((phaseEnds - performance.now()) / 1000)))}` : "";
+  if (text !== phasePill.textContent) phasePill.textContent = text;
+  phasePill.hidden = !text;
+}
+const clockText = (s: number) => `${bn(Math.floor(s / 60))}:${bn(s % 60).padStart(2, "০")}`;
 
 function renderRoom(code: string, players: RoomPlayer[]) {
   joinBox.hidden = true;
@@ -294,8 +340,7 @@ let bannerHide: ReturnType<typeof setTimeout> | undefined;
 const timer = $("timer");
 const again = $("again");
 again.addEventListener("click", () => {
-  if (offline) location.reload(); // a fresh round with the same sandbox laws
-  else net?.send({ t: "start" });
+  location.reload(); // offline only: a fresh round with the same sandbox laws
 });
 function newRound() {
   net?.clearSnapshots();
@@ -332,6 +377,7 @@ renderer.setAnimationLoop((now) => {
   }
 
   if (s) drawWorld(s, now, dt);
+  updatePhasePill();
   updateScene(now / 1000, dt);
   effects.update(dt);
   post.render();
@@ -362,6 +408,7 @@ function drawWorld(s: Snapshot, now: number, dt: number) {
   egg.position.set(s.egg.x, s.egg.y, s.egg.z);
   egg.quaternion.set(s.egg.qx, s.egg.qy, s.egg.qz, s.egg.qw);
   showEffects(me.glyphs);
+  chips.classList.toggle("boost", s.time >= LIMITS.clueBoostSeconds); // clue boost: harder to miss later in the round
   afkNote.hidden = !me.afk;
 
   camGoal.set(me.x, me.y, me.z).add(CAM_OFFSET);
@@ -374,7 +421,8 @@ function drawWorld(s: Snapshot, now: number, dt: number) {
     progress.textContent = hud;
     pop(progress);
   }
-  const left = Math.max(0, Math.ceil(LIMITS.roundSeconds - s.time));
+  // Online, the server says how long the round is; offline it is the standard length.
+  const left = Math.max(0, Math.ceil(offline ? LIMITS.roundSeconds - s.time : (phaseEnds - performance.now()) / 1000));
   const clock = `${bn(Math.floor(left / 60))}:${bn(left % 60).padStart(2, "০")}`;
   if (clock !== timer.textContent) {
     timer.textContent = clock;
@@ -408,11 +456,13 @@ function drawWorld(s: Snapshot, now: number, dt: number) {
   }
   if (left === 0 && !roundOver) {
     roundOver = true;
+    const text = `সময় শেষ! ${bn(s.points)} পয়েন্ট · ${bn(s.score)}টা ডিম`;
+    if (!offline) return flash(text); // online, judging comes next, so the banner must not stay
     clearTimeout(bannerHide);
     banner.classList.remove("bad");
-    showBanner(`সময় শেষ! ${bn(s.points)} পয়েন্ট · ${bn(s.score)}টা ডিম`);
-    again.hidden = !offline && you !== host;
-    if (!again.hidden) again.focus();
+    showBanner(text);
+    again.hidden = false;
+    again.focus();
   }
 }
 

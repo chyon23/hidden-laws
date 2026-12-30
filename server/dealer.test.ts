@@ -18,6 +18,12 @@ describe("dealer", () => {
     expect(authors).toEqual([0, 1, 2, 3, -1]);
   });
 
+  it("gives two ghost laws when there are only 3 players (B5)", () => {
+    const { laws, authors } = dealRound(3, seeded(1));
+    expect(laws).toHaveLength(5);
+    expect(authors).toEqual([0, 1, 2, -1, -1]);
+  });
+
   it("never repeats a trigger + effect pair in a round (B6), over many rounds", () => {
     for (let seed = 1; seed <= 300; seed++) {
       const { laws } = dealRound(8, seeded(seed));

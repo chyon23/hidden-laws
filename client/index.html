@@ -30,6 +30,7 @@
     #afk { position: fixed; left: 50%; top: 22%; transform: translateX(-50%); pointer-events: none; }
     .left { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
     #effects { display: flex; gap: 6px; }
+    #effects[hidden] { display: none; }
     .chip {
       padding: 6px 12px; border-radius: 999px; color: #fff; font-weight: 700; font-size: 14px;
       box-shadow: 0 4px 12px rgb(43 37 70 / 0.2);
@@ -94,6 +95,43 @@
     #lobby ul { margin: 0; padding-left: 20px; font-size: 16px; line-height: 1.6; }
     #lobby .solo { font-size: 14px; color: #4d55c4; align-self: center; margin-top: 4px; }
     #lobby-error { margin: 0; color: #c24e4b; font-weight: 700; font-size: 14px; }
+    #effects.boost .chip { padding: 9px 18px; font-size: 18px; outline: 3px solid #fff; }
+    #phase { position: fixed; z-index: 2; left: 50%; top: 74px; transform: translateX(-50%); font-size: 18px; pointer-events: none; }
+    #panel {
+      position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(560px, calc(100vw - 32px));
+      max-height: calc(100vh - 150px); overflow-y: auto; box-sizing: border-box;
+      padding: 22px 24px; border-radius: 24px; background: rgb(255 255 255 / 0.94); backdrop-filter: blur(10px);
+      box-shadow: 0 16px 50px rgb(43 37 70 / 0.25); display: flex; flex-direction: column; gap: 10px;
+    }
+    #panel[hidden] { display: none; }
+    #panel h2 { margin: 0; font-size: 26px; }
+    #panel .note { margin: 0; color: #5b5480; font-size: 14px; }
+    #panel fieldset { border: 0; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+    #panel legend { font-weight: 700; font-size: 14px; margin-bottom: 4px; }
+    #panel .card {
+      display: flex; align-items: center; gap: 6px; padding: 8px 12px; border: 2px solid #d9d3ee; border-radius: 14px;
+      background: #fff; font: inherit; font-size: 15px; color: inherit; cursor: pointer;
+    }
+    #panel .card[aria-pressed="true"] { border-color: #2b2546; background: #2b2546; color: #fff; }
+    #panel .card .icon { font-size: 18px; }
+    #panel .law-preview { margin: 4px 0 0; padding: 12px 14px; border-radius: 14px; background: #fff4d6; font-weight: 700; font-size: 17px; }
+    #panel .panel-error { margin: 0; color: #c24e4b; font-weight: 700; font-size: 14px; }
+    #panel .panel-error:empty { display: none; }
+    #panel button.primary {
+      padding: 11px 18px; border: 0; border-radius: 12px; background: #2b2546; color: #fff; font: inherit; font-weight: 700; font-size: 16px;
+      cursor: pointer; box-shadow: 0 5px 0 #14102b; align-self: stretch;
+    }
+    #panel button:disabled { opacity: 0.6; cursor: default; }
+    #panel button:focus-visible, #panel select:focus-visible { outline: 3px solid #4d7cfe; outline-offset: 2px; }
+    #panel ol { margin: 0; padding-left: 22px; display: flex; flex-direction: column; gap: 8px; }
+    #panel ol.judge li span { display: block; font-size: 15px; }
+    #panel ol.judge li b { font-size: 14px; color: #4d55c4; }
+    #panel ol.judge li.mine { color: #5b5480; }
+    #panel select { margin-top: 4px; padding: 6px 8px; border: 2px solid #d9d3ee; border-radius: 10px; font: inherit; font-size: 15px; background: #fff; }
+    #panel table { border-collapse: collapse; font-size: 15px; }
+    #panel th, #panel td { padding: 6px 8px; text-align: left; border-bottom: 1px solid #ece8fb; }
+    #panel tr.you td, #panel ol.standings li.you { font-weight: 800; }
+    #panel ol.standings li { display: flex; justify-content: space-between; font-size: 18px; }
     #join { display: flex; flex-direction: column; gap: 10px; }
     #room { display: flex; flex-direction: column; gap: 8px; }
     @media (prefers-reduced-motion: reduce) { .pop { animation: none; } #banner { transition: opacity 0.3s; } }
@@ -112,6 +150,8 @@
   <div id="picker" role="group" aria-label="চরিত্র বাছাই"></div>
   <div id="afk" class="pill" hidden>অনেকক্ষণ নড়োনি, তাই তুমি এখন ভূত 👻 যেকোনো কি চাপলেই ফিরে আসবে</div>
   <div id="law" class="pill" hidden></div>
+  <div id="phase" class="pill" hidden aria-live="polite"></div>
+  <section id="panel" hidden aria-live="polite"></section>
   <div id="banner" aria-live="assertive"></div>
   <button id="again" hidden>আবার খেলো</button>
   <section id="lobby" aria-labelledby="lobby-title">

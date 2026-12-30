@@ -14,6 +14,10 @@ export type ClientMsg =
   | { t: "join"; code: string; name: string; char: string }
   | { t: "char"; char: string }
   | { t: "start" }
+  | { t: "pick"; trigger: string; effect: string; target: string }
+  /** Judging: `law` indexes the judge list; `who` is a seat, -1 for the ghost, null for "don't know". */
+  | { t: "guess"; law: number; who: number | null }
+  | { t: "ready" }
   | { t: "input"; seq: number; x: number; z: number; jump: boolean; grab: boolean; throw: boolean };
 
 export interface RoomPlayer {
@@ -22,10 +26,36 @@ export interface RoomPlayer {
   bot: boolean;
 }
 
+export type Phase = "lobby" | "draft" | "playing" | "judge" | "reveal" | "final";
+
+export interface RevealLaw {
+  sentence: string;
+  /** Seat index, or -1 for a ghost law. */
+  author: number;
+  /** Your guess on it (null: "don't know", or your own law). */
+  yourGuess: number | null;
+}
+
 export type ServerMsg =
-  | { t: "room"; code: string; you: number; host: number; players: RoomPlayer[]; phase: "lobby" | "playing" | "over" }
-  /** Only ever your own law: other players' laws and all authors stay on the server. */
+  | {
+      t: "room";
+      code: string;
+      you: number;
+      host: number;
+      players: RoomPlayer[];
+      phase: Phase;
+      round: number;
+      rounds: number;
+      /** Seconds until this phase ends on its own; 0 if it has no timer. */
+      secondsLeft: number;
+    }
+  /** Your secret hand for the draft (card ids). Nobody else's. */
+  | { t: "hand"; triggers: string[]; effects: string[]; targets: string[] }
+  /** Only ever your own law: other players' laws and all authors stay on the server until the reveal. */
   | { t: "law"; sentence: string }
+  /** The laws to judge, shuffled; `mine` marks your own so you don't guess it. */
+  | { t: "judge"; laws: { sentence: string; mine: boolean }[] }
+  | { t: "reveal"; laws: RevealLaw[]; teamPoints: number; scores: { author: number; detective: number }[]; totals: number[] }
   | { t: "snap"; s: Snapshot; ack: number }
   | { t: "error"; msg: string };
 
@@ -69,6 +99,19 @@ export function parseClient(raw: string): ClientMsg | null {
     }
     case "start":
       return { t: "start" };
+    case "ready":
+      return { t: "ready" };
+    case "pick": {
+      const card = (v: unknown) => (isStr(v, 20) && /^[a-z0-9-]+$/.test(v) ? v : null);
+      const [trigger, effect, target] = [card(m.trigger), card(m.effect), card(m.target)];
+      return trigger && effect && target ? { t: "pick", trigger, effect, target } : null;
+    }
+    case "guess": {
+      const seat = (v: unknown) => typeof v === "number" && Number.isInteger(v) && v >= -1 && v < 8;
+      if (typeof m.law !== "number" || !Number.isInteger(m.law) || m.law < 0 || m.law > 12) return null;
+      if (m.who !== null && !seat(m.who)) return null;
+      return { t: "guess", law: m.law, who: m.who as number | null };
+    }
     case "input": {
       const x = axis(m.x);
       const z = axis(m.z);

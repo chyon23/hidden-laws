@@ -48,6 +48,15 @@ export const LIMITS = {
   stormSeconds: 60,
   windSpeed: 1.5,
   windFlipSeconds: 10,
+  // Match flow
+  roundsPerMatch: 5,
+  draftSeconds: 40,
+  judgeSeconds: 45,
+  revealSeconds: 25,
+  /** After this long in a round, effect chips get bigger and clearer ("clue boost"). */
+  clueBoostSeconds: 90,
+  /** The egg game has no single goal: a round of at least this many team points counts as a success (team multiplier 1, else 0.5). */
+  teamGoalPoints: 10,
   minPlayers: 3,
   maxPlayers: 4,
 } as const;

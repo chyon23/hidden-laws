@@ -28,7 +28,19 @@ export function dealHands(players: number, rand: () => number): Hand[] {
   }));
 }
 
-const pairKey = (t: string, e: string) => `${t}|${e}`;
+export const pairKey = (t: string, e: string) => `${t}|${e}`;
+
+/** Ghost laws from the full deck, each on a pair nobody has used; marks the pairs used. Two with 3 players (B5). */
+export function dealGhosts(used: Set<string>, players: number, rand: () => number): Law[] {
+  return Array.from({ length: players <= 3 ? 2 : 1 }, () => {
+    let ghost: Law;
+    do {
+      ghost = makeLaw(sample(TRIGGERS, 1, rand)[0].id, sample(EFFECTS, 1, rand)[0].id, sample(TARGETS, 1, rand)[0].id);
+    } while (!pairFree(used, ghost.trigger.id, ghost.effect.id));
+    used.add(pairKey(ghost.trigger.id, ghost.effect.id));
+    return ghost;
+  });
+}
 
 /** True if this pick is allowed given the pairs already used this round. */
 export const pairFree = (used: Set<string>, trigger: string, effect: string) => !used.has(pairKey(trigger, effect));
@@ -50,12 +62,8 @@ export function dealRound(
     used.add(pairKey(t, e));
     return makeLaw(t, e, g);
   });
-  // Ghost: any free pair from the full deck.
-  let ghost: Law;
-  do {
-    ghost = makeLaw(sample(TRIGGERS, 1, rand)[0].id, sample(EFFECTS, 1, rand)[0].id, sample(TARGETS, 1, rand)[0].id);
-  } while (!pairFree(used, ghost.trigger.id, ghost.effect.id));
-  return { laws: [...laws, ghost], authors: [...hands.keys(), -1], hands };
+  const ghosts = dealGhosts(used, players, rand);
+  return { laws: [...laws, ...ghosts], authors: [...hands.keys(), ...ghosts.map(() => -1)], hands };
 }
 
 /** Picks a random free trigger + effect from the hand, and a random target. */

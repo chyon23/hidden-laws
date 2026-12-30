@@ -4,6 +4,10 @@ import WebSocket from "ws";
 import { startServer } from "./main";
 import { TRIGGERS, EFFECTS } from "../shared/cards";
 import type { ServerMsg } from "../shared/protocol";
+import type { RoomOptions } from "./rooms";
+
+// A short draft: bots and the timer pick for everyone, so tests reach the play phase quickly.
+const FAST: RoomOptions = { draftSeconds: 0.3 };
 
 type Server = Awaited<ReturnType<typeof startServer>>;
 let server: Server | undefined;
@@ -40,8 +44,8 @@ async function client(port: number) {
   return { ws, got, raw, send, until, last };
 }
 
-async function roomOfThree(noLaws = false) {
-  server = await startServer(0, 0, { noLaws });
+async function roomOfThree(opts: RoomOptions = {}) {
+  server = await startServer(0, 0, { ...FAST, ...opts });
   const a = await client(server.port);
   a.send({ t: "create", name: "অনু", char: "bolu" });
   const { code } = await a.until("room");
@@ -96,7 +100,7 @@ describe("rooms", () => {
   });
 
   it("input moves your own player on the server, and acks its sequence number", async () => {
-    const { a } = await roomOfThree(true);
+    const { a } = await roomOfThree({ noLaws: true });
     a.send({ t: "start" });
     const first = await a.until("snap");
     const x0 = first.s.players[0].x;
@@ -109,7 +113,7 @@ describe("rooms", () => {
   });
 
   it("starting with one person fills the room with bots", async () => {
-    server = await startServer(0);
+    server = await startServer(0, 0, FAST);
     const a = await client(server.port);
     a.send({ t: "create", name: "একা", char: "bolu" });
     await a.until("room");
@@ -129,7 +133,7 @@ describe("rooms", () => {
     const mine = sentences.map((s) => (s[0] as { sentence: string }).sentence);
     const cardIds = [...TRIGGERS.map((t) => t.id), ...EFFECTS.map((e) => e.id)];
     [a, b, c].forEach((x, i) => {
-      const everything = x.raw.join("\n");
+      const everything = x.raw.filter((r) => !r.startsWith(`{"t":"hand"`)).join("\n"); // your own hand has card ids, of course
       for (let j = 0; j < 3; j++) if (mine[j] !== mine[i]) expect(everything).not.toContain(mine[j]);
       for (const id of cardIds) expect(everything).not.toContain(`"${id}"`);
       expect(everything).not.toMatch(/author|"laws"/i);
@@ -146,7 +150,7 @@ describe("rooms", () => {
     expect(a.got.filter((m) => m.t === "error")).toHaveLength(0);
 
     server && (await server.close());
-    server = await startServer(0, 0, { noLaws: true });
+    server = await startServer(0, 0, { ...FAST, noLaws: true });
     const b = await client(server.port);
     b.send({ t: "create", name: "বি", char: "bolu" });
     await b.until("room");
@@ -162,7 +166,7 @@ describe("rooms", () => {
   });
 
   it("drops a flood of messages and kicks a client that keeps flooding", async () => {
-    server = await startServer(0);
+    server = await startServer(0, 0, FAST);
     const a = await client(server.port);
     const closed = new Promise((ok) => a.ws.once("close", ok));
     for (let i = 0; i < 700; i++) a.send({ t: "char", char: "bolu" });
@@ -184,7 +188,7 @@ describe("rooms", () => {
   });
 
   it("still plays with 150 ms of lag each way", async () => {
-    server = await startServer(0, 150, { noLaws: true });
+    server = await startServer(0, 150, { ...FAST, noLaws: true });
     const a = await client(server.port);
     a.send({ t: "create", name: "লাগ", char: "bolu" });
     await a.until("room");
@@ -197,4 +201,102 @@ describe("rooms", () => {
     const after = await a.until("snap", (m) => m.ack === 40);
     expect(after.s.players[0].x - first.s.players[0].x).toBeGreaterThan(1);
   });
+});
+
+describe("match flow", () => {
+  type Client = Awaited<ReturnType<typeof client>>;
+  const QUICK: RoomOptions = { draftSeconds: 5, roundSeconds: 0.5, judgeSeconds: 5, revealSeconds: 0.3, rounds: 2 };
+
+  /** Picks a law from the client's newest hand, trying other pairs if someone took this one. */
+  async function pickFrom(x: Client) {
+    const hand = await x.until("hand", (m) => m === x.last("hand"));
+    const lawsBefore = x.got.filter((m) => m.t === "law").length;
+    for (const t of hand.triggers)
+      for (const e of hand.effects) {
+        x.send({ t: "pick", trigger: t, effect: e, target: hand.targets[0] });
+        await new Promise((r) => setTimeout(r, 60));
+        if (x.got.filter((m) => m.t === "law").length > lawsBefore) return;
+      }
+    throw new Error("could not pick any law");
+  }
+
+  it("draft → play → judge → reveal, for every round, then the final", async () => {
+    const { a, b, c } = await roomOfThree(QUICK);
+    a.send({ t: "start" });
+    for (let round = 1; round <= 2; round++) {
+      await a.until("room", (m) => m.phase === "draft" && m.round === round);
+      for (const x of [a, b, c]) await x.until("hand", (m) => x.got.filter((g) => g.t === "hand").length === round && m === x.last("hand"));
+      for (const x of [a, b, c]) await pickFrom(x);
+      await a.until("room", (m) => m.phase === "playing" && m.round === round);
+      const judge = await a.until("judge", () => a.got.filter((g) => g.t === "judge").length === round);
+      const judging = a.last("judge")!;
+      expect(judging.laws).toHaveLength(5); // 3 players + 2 ghost laws (B5)
+      expect(judging.laws.filter((l) => l.mine)).toHaveLength(1);
+      // a calls every law the ghost's; b and c don't know.
+      judging.laws.forEach((l, i) => !l.mine && a.send({ t: "guess", law: i, who: -1 }));
+      for (const x of [a, b, c]) x.send({ t: "ready" });
+      await a.until("reveal", () => a.got.filter((g) => g.t === "reveal").length === round);
+      const reveal = a.last("reveal")!;
+      expect(reveal.laws.filter((l) => l.author === -1)).toHaveLength(2);
+      expect(reveal.laws.filter((l) => l.author === 0)).toHaveLength(1);
+      expect(reveal.scores[0].detective).toBe(2 * 3 - 2 * 1); // two ghosts right, two players' laws wrong
+      expect(reveal.scores[1].detective).toBe(0);
+      expect(judge).toBeTruthy();
+    }
+    await a.until("room", (m) => m.phase === "final");
+    const totals = a.last("reveal")!.totals;
+    expect(totals[0]).toBeGreaterThanOrEqual(8); // detective 4 per round at least
+  });
+
+  it("judging shows sentences only; authors stay secret until the reveal", async () => {
+    const { a, b, c } = await roomOfThree(QUICK);
+    a.send({ t: "start" });
+    for (const x of [a, b, c]) await pickFrom(x);
+    await a.until("judge");
+    expect(a.raw.join("\n")).not.toMatch(/author/);
+    const law = a.last("judge")!.laws.find((l) => !l.mine)!;
+    expect(Object.keys(law).sort()).toEqual(["mine", "sentence"]);
+  });
+
+  it("a pick must come from your own hand, and a taken pair is refused", async () => {
+    const { a, b } = await roomOfThree(QUICK);
+    a.send({ t: "start" });
+    const ha = await a.until("hand");
+    const hb = await b.until("hand");
+    // A card that isn't in a's hand is ignored.
+    const notMine = ["jump", "touch-red", "touch-green", "hold-egg", "stand-still", "walk-back", "near-other", "every-20s"].find((t) => !ha.triggers.includes(t))!;
+    a.send({ t: "pick", trigger: notMine, effect: ha.effects[0], target: ha.targets[0] });
+    await new Promise((r) => setTimeout(r, 150));
+    expect(a.got.some((m) => m.t === "law")).toBe(false);
+    // A pair a has taken is refused for b, if b's hand has it.
+    const shared = ha.triggers.flatMap((t) => ha.effects.map((e) => [t, e])).find(([t, e]) => hb.triggers.includes(t) && hb.effects.includes(e));
+    if (shared) {
+      a.send({ t: "pick", trigger: shared[0], effect: shared[1], target: ha.targets[0] });
+      await a.until("law");
+      b.send({ t: "pick", trigger: shared[0], effect: shared[1], target: hb.targets[0] });
+      expect((await b.until("error")).msg).toContain("আগেই");
+    }
+  });
+
+  it("whoever doesn't pick in time gets a random law from their own hand", async () => {
+    const { a, b, c } = await roomOfThree({ ...QUICK, draftSeconds: 0.4 });
+    a.send({ t: "start" });
+    for (const x of [a, b, c]) expect((await x.until("law")).sentence.length).toBeGreaterThan(5);
+    await a.until("room", (m) => m.phase === "playing");
+  });
+
+  it("nobody can join mid-match; the room opens again at the final", async () => {
+    const { a, b, c, code } = await roomOfThree({ ...QUICK, rounds: 1 });
+    a.send({ t: "start" });
+    const late = await client(server!.port);
+    late.send({ t: "join", code, name: "দেরি", char: "bolu" });
+    expect((await late.until("error")).msg).toContain("ম্যাচ চলছে");
+    for (const x of [a, b, c]) await pickFrom(x);
+    await a.until("judge");
+    for (const x of [a, b, c]) x.send({ t: "ready" });
+    await a.until("room", (m) => m.phase === "final", 12000);
+    const again = await client(server!.port);
+    again.send({ t: "join", code, name: "পরে", char: "bolu" });
+    await a.until("room", (m) => m.players.some((p) => p.name === "পরে"));
+  }, 20000);
 });
