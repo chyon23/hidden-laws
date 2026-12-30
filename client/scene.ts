@@ -47,7 +47,7 @@ export function buildScene(renderer: THREE.WebGLRenderer) {
   renderer.toneMapping = THREE.NeutralToneMapping; // keeps the candy colours saturated (ACES washes them out)
   renderer.toneMappingExposure = 0.95;
   renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.type = THREE.PCFShadowMap; // PCFSoft was removed in this three.js and fell back to this anyway
 
   const scene = new THREE.Scene();
   scene.background = canvasTexture(4, 256, (g) => {

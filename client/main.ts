@@ -383,9 +383,31 @@ const camGoal = new THREE.Vector3();
 const lookAt = new THREE.Vector3();
 const feet = new THREE.Vector3();
 
+const debug: { last: Snapshot | null; you: () => number } | null = params.has("debug") ? { last: null, you: () => you } : null;
+if (debug) Object.assign(window, { hiddenLaws: debug });
+
+// Auto quality: if the first ~150 frames average under 40 fps, drop the costly effects once.
+const QUALITY_FRAMES = 150;
+let frameSamples = 0;
+let frameTime = 0;
+let lowered = false;
+function watchSpeed(rawDt: number) {
+  if (lowered || rawDt <= 0 || rawDt > 0.25) return; // a pause (hidden tab) says nothing about speed
+  frameTime += rawDt;
+  if (++frameSamples < QUALITY_FRAMES) return;
+  if (frameTime / frameSamples > 1 / 40) {
+    lowered = true;
+    post.lower();
+    console.info("Hidden Laws: slow device, lower graphics quality");
+  }
+  frameSamples = frameTime = 0; // keep checking: a heavy scene later can still trigger it
+}
+
 renderer.setAnimationLoop((now) => {
-  const dt = THREE.MathUtils.clamp((now - last) / 1000, 0, 0.1); // rAF time can be behind performance.now()
+  const rawDt = (now - last) / 1000;
+  const dt = THREE.MathUtils.clamp(rawDt, 0, 0.1); // rAF time can be behind performance.now()
   last = now;
+  watchSpeed(rawDt);
 
   let s: Snapshot | null = null;
   if (world) {
@@ -398,10 +420,11 @@ renderer.setAnimationLoop((now) => {
     s = world.snapshot();
   } else if (net) {
     if (phase === "playing") net.input(readInput());
-    s = net.snapshot();
+    s = net.snapshot(you);
   }
 
   if (s) drawWorld(s, now, dt);
+  if (debug) debug.last = s; // ?debug: tests read what is on screen
   updatePhasePill();
   updateScene(now / 1000, dt);
   effects.update(dt);

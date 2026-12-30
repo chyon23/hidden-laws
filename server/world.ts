@@ -13,7 +13,7 @@ import type { TriggerEvent } from "./lawEngine";
 
 export const STEP_SECONDS = 1 / 60;
 const GRAVITY = 20;
-const MOVE_SPEED = 5;
+export const MOVE_SPEED = 5;
 const JUMP_SPEED = 8; // peak ≈ 1.6 m, enough for the 1 m staircase steps
 const CAPSULE_HALF = 0.5;
 const CAPSULE_RADIUS = 0.4;

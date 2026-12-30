@@ -4,9 +4,11 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "vite client",
+    "dev": "vite client --port 5240 --strictPort",
     "build": "vite build client",
     "server": "vite build --ssr server/main.ts --outDir dist/server --emptyOutDir --logLevel warn && node dist/server/main.js",
+    "dev:lan": "vite client --host --port 5240 --strictPort",
+    "server:lan": "vite build --ssr server/main.ts --outDir dist/server --emptyOutDir --logLevel warn && node dist/server/main.js --lan",
     "test": "vitest run",
     "sim": "vitest run sim",
     "typecheck": "tsc --noEmit"

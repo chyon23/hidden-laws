@@ -34,13 +34,22 @@ export function createPost(renderer: THREE.WebGLRenderer, scene: THREE.Scene, ca
   const composer = new EffectComposer(renderer);
   composer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
   composer.addPass(new RenderPass(scene, camera));
-  if (!low) composer.addPass(new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.22, 0.5, 0.92));
+  const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.22, 0.5, 0.92);
+  if (!low) composer.addPass(bloom);
   composer.addPass(new OutputPass());
   composer.addPass(new ShaderPass(GRADE));
-  if (!low) composer.addPass(new SMAAPass());
+  const smaa = new SMAAPass();
+  if (!low) composer.addPass(smaa);
 
   return {
     render: () => composer.render(),
     setSize: (w: number, h: number) => composer.setSize(w, h), // resizes every pass
+    /** For slow devices: drop the two costly passes and render at 1× pixels. */
+    lower() {
+      bloom.enabled = smaa.enabled = false;
+      renderer.setPixelRatio(1);
+      composer.setPixelRatio(1);
+      composer.setSize(innerWidth, innerHeight);
+    },
   };
 }
