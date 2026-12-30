@@ -261,11 +261,20 @@ export async function createWorld({ players: count = 1, laws = [], authors, seed
     p.size = size;
   }
 
-  /** A new egg at the spawn: the carried-by list and checkpoint start over. */
+  /** A random egg spawn, never the same as the last one, so the route changes every egg. */
+  let lastSpawn = 0;
+  function nextSpawn() {
+    const k = (lastSpawn + 1 + Math.floor(rand() * (MAP.eggSpawns.length - 1))) % MAP.eggSpawns.length;
+    lastSpawn = k;
+    const [x, y, z] = MAP.eggSpawns[k];
+    return { x, y, z };
+  }
+
+  /** A new egg at a random spawn: the carried-by list and checkpoint start over. */
   function respawnEgg() {
     checkpoint = 0;
     carriers.clear();
-    release({ x: MAP.eggSpawn[0], y: MAP.eggSpawn[1], z: MAP.eggSpawn[2] });
+    release(nextSpawn());
   }
 
   function take(i: number, events: TriggerEvent[]) {
@@ -449,13 +458,13 @@ export async function createWorld({ players: count = 1, laws = [], authors, seed
       }
     }
 
-    // Egg return (C2/C3): outside the walls or under the floor for a while → back to its spawn.
+    // Egg return (C2/C3): outside the walls or under the floor for a while → back at a spawn.
     const e = eggBody.translation();
     const lost = holder < 0 && (Math.abs(e.x) > 12.3 || Math.abs(e.z) > 12.3 || e.y < -1);
     eggOutFor = lost ? eggOutFor + STEP_SECONDS : 0;
     if (eggOutFor >= LIMITS.eggReturnSeconds) {
       eggOutFor = 0;
-      release({ x: MAP.eggSpawn[0], y: MAP.eggSpawn[1], z: MAP.eggSpawn[2] });
+      release(nextSpawn()); // checkpoint and carriers stay: it is the same egg, returned
     }
 
     // Progress: highest checkpoint this egg has been above. An egg resting on the tower top scores,

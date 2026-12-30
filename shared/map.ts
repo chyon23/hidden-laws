@@ -48,7 +48,18 @@ export const MAP = {
     { id: "green-3", shape: "circle", color: "green", at: [3, 2], radius: 0.8 },
   ] satisfies MapTile[] as MapTile[],
   playerSpawn: [0, 0.95, 8] as Vec3,
+  /** The first egg of a round. */
   eggSpawn: [0, 0.4, 4] as Vec3,
+  /** Where each new egg may appear (scored, cracked or lost): open floor, clear of the stairs and tiles. */
+  eggSpawns: [
+    [0, 0.4, 4],
+    [-8, 0.4, 0],
+    [8, 0.4, 3],
+    [-8, 0.4, -9],
+    [8, 0.4, -9],
+    [-9, 0.4, 6],
+    [9, 0.4, 9],
+  ] as Vec3[],
 };
 
 export const topOf = (b: MapBox) => b.center[1] + b.half[1];

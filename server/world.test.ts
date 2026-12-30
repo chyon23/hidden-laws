@@ -14,6 +14,8 @@ const run = (w: World, input: Input, steps: number) => {
   for (let i = 0; i < steps; i++) w.step([input]);
 };
 const seconds = (s: number) => Math.round(s / STEP_SECONDS);
+/** True if the egg is resting at one of the new-egg spawns. */
+const atSpawn = (e: { x: number; z: number }) => MAP.eggSpawns.some(([x, , z]) => Math.hypot(e.x - x, e.z - z) < 0.6);
 
 /** Walks player 0 straight at (x, z), holding jump if asked, until within `near` metres. */
 function walkTo(w: World, x: number, z: number, near: number, jump = false, maxSteps = 1200) {
@@ -33,6 +35,9 @@ function deliverEgg(w: World, maxClimbSteps = 1200) {
   const egg = w.snapshot().egg;
   walkTo(w, egg.x, egg.z, 1.3);
   w.step([{ ...NO_INPUT, grab: true }]);
+  // Round to the front of the stairs first: from a spawn behind the tower a straight line hits its side.
+  walkTo(w, egg.x, 3, 0.5);
+  walkTo(w, 0, 3, 0.5);
   walkTo(w, 0, -9, 0.4, true, maxClimbSteps);
   run(w, NO_INPUT, 60);
   w.step([{ x: 0, z: -0.2, jump: false, grab: true }]);
@@ -89,18 +94,19 @@ describe("world", () => {
     expect(s.score).toBe(1);
     expect(s.lastScore!.y).toBeGreaterThan(4); // it scored on the tower top
     expect(s.egg.held).toBe(false);
-    expect(s.egg.z).toBeCloseTo(MAP.eggSpawn[2], 0); // the next egg is back at the start
+    expect(atSpawn(s.egg)).toBe(true); // the next egg is at one of the spawns
     expect(s.checkpoint).toBe(0); // checkpoints are per egg
   });
 
-  it("scores again with the second egg", async () => {
+  it("scores again with the second egg, which appears somewhere new", async () => {
     await make();
     deliverEgg(world);
-    // Walk back down the stairs, stopping short of the new egg (at z = 4) so we don't kick it.
-    run(world, { ...NO_INPUT, z: 1 }, seconds(2.2));
-    expect(me(world).z).toBeLessThan(3);
-    deliverEgg(world);
-    expect(world.snapshot().score).toBe(2);
+    const second = { ...world.snapshot().egg };
+    run(world, { ...NO_INPUT, z: 1 }, seconds(2.2)); // back down the stairs
+    deliverEgg(world, 3000);
+    const s = world.snapshot();
+    expect(s.score).toBe(2);
+    expect(Math.hypot(s.egg.x - second.x, s.egg.z - second.z)).toBeGreaterThan(1); // never the same spot twice in a row
   });
 
   it("does not drop the egg off the tower when facing the edge", async () => {
@@ -195,8 +201,7 @@ describe("anti-grief", () => {
     await make({ eggAt: [0, 0.5, 13.5] }); // past the south wall: it falls off the world
     run(world, NO_INPUT, seconds(LIMITS.eggReturnSeconds) + 60);
     const e = world.snapshot().egg;
-    expect(e.x).toBeCloseTo(MAP.eggSpawn[0], 0);
-    expect(e.z).toBeCloseTo(MAP.eggSpawn[2], 0);
+    expect(atSpawn(e)).toBe(true);
     expect(e.y).toBeGreaterThan(0);
   });
 
@@ -361,7 +366,7 @@ describe("challenge rules", () => {
     const s = world.snapshot();
     expect(s.cracks).toBe(1);
     expect(s.lastCrack!.x).toBeCloseTo(6, 0);
-    expect(Math.hypot(s.egg.x - MAP.eggSpawn[0], s.egg.z - MAP.eggSpawn[2])).toBeLessThan(0.5);
+    expect(atSpawn(s.egg)).toBe(true);
   });
 
   it("fragile egg: a short fall does not crack it", async () => {
