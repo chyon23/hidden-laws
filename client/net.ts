@@ -2,13 +2,14 @@ import type { Input, PlayerSnapshot, Snapshot } from "../server/world";
 import type { ClientMsg, ServerMsg } from "../shared/protocol";
 import { predictOffset } from "./predict";
 import type { SentInput } from "./predict";
+import { FIELD_HALF } from "../shared/map";
 
 // Connection to the game server, plus a snapshot buffer that renders slightly in the past and
 // interpolates between the two snapshots around that moment, so 20 Hz updates look smooth.
 
 const INTERP_MS = 100; // two snapshot intervals: one lost or late packet doesn't cause a jump
 const SEND_EVERY_MS = 1000 / 60; // under the server's rate limit even on 144 Hz screens
-const ARENA = 11.5; // prediction never puts you past the walls
+const ARENA = FIELD_HALF - 0.5; // prediction never puts you past the walls
 
 export const serverUrl = () =>
   new URLSearchParams(location.search).get("server") ?? `${location.protocol === "https:" ? "wss" : "ws"}://${location.hostname}:8787/ws`;

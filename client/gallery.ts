@@ -1,5 +1,7 @@
 import * as THREE from "three";
 import { buildScene } from "./scene";
+import { loadTheme } from "./themes";
+import { initialQuality } from "./quality";
 import { createAvatar, createEgg } from "./avatar";
 import { CHARACTERS } from "./characters";
 import type { CharacterId } from "./characters";
@@ -10,7 +12,7 @@ const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffe
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 renderer.setSize(innerWidth, innerHeight);
 document.body.appendChild(renderer.domElement);
-const { scene } = buildScene(renderer);
+const { scene } = buildScene(renderer, await loadTheme(), initialQuality());
 
 const camera = new THREE.PerspectiveCamera(35, innerWidth / innerHeight, 0.1, 100);
 camera.position.set(0, 5.2, 16);

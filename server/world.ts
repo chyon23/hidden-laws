@@ -1,5 +1,5 @@
 import RAPIER from "@dimforge/rapier3d-compat";
-import { MAP, isOver, topOf } from "../shared/map";
+import { FIELD_HALF, MAP, isOver, topOf } from "../shared/map";
 import { LIMITS } from "../shared/limits";
 import { seeded } from "../shared/random";
 import type { Law } from "../shared/law";
@@ -23,7 +23,7 @@ const GRAB_REACH = 1.8;
 const CARRY_HEIGHT = 1.2; // egg rides just above the head while held
 const SETTLED_SPEED = 0.5;
 const DROP_DISTANCE = 0.8; // just past the capsule, so a player near an edge doesn't drop it off
-const ARENA_LIMIT = 11; // teleports land inside the boundary lines
+const ARENA_LIMIT = FIELD_HALF - 1; // teleports land inside the boundary lines
 const SPAWN_SPREAD = [0, -2, 2, -4, 4, -6, 6, -8];
 
 export interface Input {
@@ -460,7 +460,7 @@ export async function createWorld({ players: count = 1, laws = [], authors, seed
 
     // Egg return (C2/C3): outside the walls or under the floor for a while → back at a spawn.
     const e = eggBody.translation();
-    const lost = holder < 0 && (Math.abs(e.x) > 12.3 || Math.abs(e.z) > 12.3 || e.y < -1);
+    const lost = holder < 0 && (Math.abs(e.x) > FIELD_HALF + 0.3 || Math.abs(e.z) > FIELD_HALF + 0.3 || e.y < -1);
     eggOutFor = lost ? eggOutFor + STEP_SECONDS : 0;
     if (eggOutFor >= LIMITS.eggReturnSeconds) {
       eggOutFor = 0;

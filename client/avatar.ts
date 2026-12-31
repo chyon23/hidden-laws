@@ -8,6 +8,25 @@ import type { CharacterId } from "./characters";
 
 const FEET_Y = -0.9; // bottom of the 1.8 m physics capsule, relative to its centre
 
+// Fresnel rim light on characters and the egg: a soft bright edge that lifts them off the field.
+const rim = { value: new THREE.Color(0xfff1d8) };
+export const setRimColor = (hex: number) => rim.value.set(hex);
+function addRim(mat: THREE.Material, strength: number) {
+  if (!(mat instanceof THREE.MeshStandardMaterial) || mat.transparent) return;
+  mat.onBeforeCompile = (s) => {
+    s.uniforms.rimColor = rim;
+    s.fragmentShader = s.fragmentShader
+      .replace("#include <common>", "#include <common>\nuniform vec3 rimColor;")
+      .replace(
+        "#include <opaque_fragment>",
+        `float rimF = pow(1.0 - saturate(dot(normalize(normal), normalize(vViewPosition))), 3.0);
+        outgoingLight += rimColor * rimF * ${strength.toFixed(2)};
+        #include <opaque_fragment>`,
+      );
+  };
+  mat.customProgramCacheKey = () => `rim${strength}`;
+}
+
 /** What every character model hands to the shared animation. Model faces -z; y = 0 at the feet. */
 export interface Rig {
   /** Pivot at the feet: squash and bob are applied here. */
@@ -43,6 +62,7 @@ export interface AnimState {
 export function createAvatar(kind: CharacterId, color?: number) {
   const def = CHARACTERS[kind];
   const rig = def.build(color ?? def.color);
+  rig.body.traverse((o) => o instanceof THREE.Mesh && [o.material].flat().forEach((m: THREE.Material) => addRim(m, 0.32)));
   const root = new THREE.Group();
   rig.body.position.y = FEET_Y;
   root.add(rig.body);
@@ -130,10 +150,33 @@ export function createEgg() {
     const r = Math.sin(t) * 0.33 * (1 + 0.12 * Math.cos(t));
     pts.push(new THREE.Vector2(Math.max(r, 1e-4), -Math.cos(t) * 0.42));
   }
-  const egg = new THREE.Mesh(
-    new THREE.LatheGeometry(pts, 40),
-    new THREE.MeshPhysicalMaterial({ color: 0xfff6e5, roughness: 0.35, clearcoat: 0.6, clearcoatRoughness: 0.3 }),
-  );
+  // Porcelain-like shell with fine speckles; a faint warm inner glow stands in for subsurface light.
+  const speckles = document.createElement("canvas");
+  speckles.width = 256;
+  speckles.height = 128;
+  const g = speckles.getContext("2d")!;
+  g.fillStyle = "#fff6e6";
+  g.fillRect(0, 0, 256, 128);
+  for (let i = 0; i < 260; i++) {
+    g.fillStyle = `rgba(150, 110, 70, ${0.08 + Math.random() * 0.12})`;
+    g.beginPath();
+    g.arc(Math.random() * 256, Math.random() * 128, 0.6 + Math.random() * 1.4, 0, Math.PI * 2);
+    g.fill();
+  }
+  const map = new THREE.CanvasTexture(speckles);
+  map.colorSpace = THREE.SRGBColorSpace;
+  const mat = new THREE.MeshPhysicalMaterial({
+    map,
+    roughness: 0.38,
+    clearcoat: 0.7,
+    clearcoatRoughness: 0.25,
+    sheen: 0.6,
+    sheenColor: 0xffe2b8,
+    emissive: 0xffd9a0,
+    emissiveIntensity: 0.07,
+  });
+  addRim(mat, 0.45);
+  const egg = new THREE.Mesh(new THREE.LatheGeometry(pts, 48), mat);
   egg.castShadow = true;
   return egg;
 }

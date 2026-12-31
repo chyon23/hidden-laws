@@ -155,15 +155,19 @@
     /* On touch screens the controls take the bottom: tuck the keyboard help and character picker away. */
     body.touch .keys { display: none; }
     body.touch #picker { display: none; }
-    body.touch #law { bottom: 190px; }
+    /* Touch: the controls own the bottom, so the law sits up top in two lines; tap it to read it all. */
+    body.touch #law { top: 96px; bottom: auto; font-size: 13px; pointer-events: auto; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+    body.touch #law.open { -webkit-line-clamp: unset; }
+    body.touch #law[hidden] { display: none; }
     body.in-lobby #picker { display: flex !important; bottom: 8px; }
-    body.in-lobby #touch { display: none; }
+    body.in-lobby #touch, body.in-panel #touch { display: none; }
     @media (max-width: 700px) {
       .pill { padding: 7px 12px; font-size: 14px; }
       .hud { inset: 10px 10px auto 10px; }
       #timer { font-size: 17px; min-width: 52px; }
       #phase, #mute { top: 56px; }
       #banner { font-size: 24px; padding: 14px 22px; }
+      #panel { top: auto; bottom: 12px; transform: translateX(-50%); max-height: calc(100vh - 120px); } /* clear of the round pill */
       #picker { display: none; }
       .keys { display: none; }
     }

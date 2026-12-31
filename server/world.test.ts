@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { MAP } from "../shared/map";
+import { FIELD_HALF, MAP } from "../shared/map";
 import { LIMITS } from "../shared/limits";
 import { makeLaw } from "../shared/law";
 import { NO_INPUT, STEP_SECONDS, createWorld } from "./world";
@@ -14,6 +14,11 @@ const run = (w: World, input: Input, steps: number) => {
   for (let i = 0; i < steps; i++) w.step([input]);
 };
 const seconds = (s: number) => Math.round(s / STEP_SECONDS);
+// Map landmarks, so the scripts follow the map if it changes.
+const STEP1 = MAP.boxes.find((b) => b.id === "step-1")!;
+const TOWER = MAP.boxes.find((b) => b.kind === "tower")!;
+const FRONT_Z = STEP1.center[2] + STEP1.half[2] + 1.5; // open floor just in front of the stairs
+const TOWER_Z = TOWER.center[2];
 /** True if the egg is resting at one of the new-egg spawns. */
 const atSpawn = (e: { x: number; z: number }) => MAP.eggSpawns.some(([x, , z]) => Math.hypot(e.x - x, e.z - z) < 0.6);
 
@@ -36,9 +41,9 @@ function deliverEgg(w: World, maxClimbSteps = 1200) {
   walkTo(w, egg.x, egg.z, 1.3);
   w.step([{ ...NO_INPUT, grab: true }]);
   // Round to the front of the stairs first: from a spawn behind the tower a straight line hits its side.
-  walkTo(w, egg.x, 3, 0.5);
-  walkTo(w, 0, 3, 0.5);
-  walkTo(w, 0, -9, 0.4, true, maxClimbSteps);
+  walkTo(w, egg.x, FRONT_Z, 0.5);
+  walkTo(w, 0, FRONT_Z, 0.5);
+  walkTo(w, 0, TOWER_Z, 0.4, true, maxClimbSteps);
   run(w, NO_INPUT, 60);
   w.step([{ x: 0, z: -0.2, jump: false, grab: true }]);
   run(w, NO_INPUT, 120);
@@ -71,7 +76,7 @@ describe("world", () => {
   it("walls keep the player inside the map", async () => {
     await make();
     run(world, { ...NO_INPUT, x: 1 }, 600);
-    expect(me(world).x).toBeLessThan(12);
+    expect(me(world).x).toBeLessThan(FIELD_HALF);
   });
 
   it("only picks up the egg within reach", async () => {
@@ -114,9 +119,9 @@ describe("world", () => {
     run(world, NO_INPUT, 30);
     walkTo(world, MAP.eggSpawn[0], MAP.eggSpawn[2], 1.3);
     world.step([{ ...NO_INPUT, grab: true }]);
-    walkTo(world, 0, -9, 0.4, true);
+    walkTo(world, 0, TOWER_Z, 0.4, true);
     run(world, NO_INPUT, 60); // land first
-    for (let i = 0; i < 60 && me(world).z > -10.1; i++) world.step([{ ...NO_INPUT, z: -1 }]);
+    for (let i = 0; i < 60 && me(world).z > TOWER_Z - 1.1; i++) world.step([{ ...NO_INPUT, z: -1 }]);
     expect(me(world).y).toBeGreaterThan(4.5);
     world.step([{ ...NO_INPUT, z: -0.2, grab: true }]);
     run(world, NO_INPUT, 120);
@@ -160,12 +165,12 @@ describe("arena bounds", () => {
         const [gx, gz] = MAP.tiles.find((t) => t.color === "green")!.at;
         walkTo(world, gx, gz, 0.3);
       }
-      walkTo(world, 0, 3, 0.4);
-      walkTo(world, 0, -9, 0.4, true);
+      walkTo(world, 0, FRONT_Z, 0.4);
+      walkTo(world, 0, TOWER_Z, 0.4, true);
       // Run off the back of the tower, jumping, for 4 s.
       run(world, { ...NO_INPUT, z: -1, jump: true }, seconds(4));
       const p = me(world);
-      expect(p.z).toBeGreaterThan(-12);
+      expect(p.z).toBeGreaterThan(-FIELD_HALF);
       expect(p.y).toBeGreaterThan(0);
     });
   }
@@ -193,12 +198,12 @@ describe("anti-grief", () => {
     const z0 = me(world).z;
     for (let i = 0; i < seconds(12); i++) world.step([{ ...NO_INPUT, z: i % 20 === 0 ? -1 : 0 }]);
     expect(z0 - me(world).z).toBeGreaterThan(2); // really moved closer the whole time
-    expect(me(world).z).toBeGreaterThan(2); // and never got stuck against the step
+    expect(me(world).z).toBeGreaterThan(FRONT_Z - 1); // and never got stuck against the step
     expect(world.snapshot().egg.held).toBe(true);
   });
 
   it("an egg lost outside the arena returns to its spawn after 5 s (C2/C3)", async () => {
-    await make({ eggAt: [0, 0.5, 13.5] }); // past the south wall: it falls off the world
+    await make({ eggAt: [0, 0.5, FIELD_HALF + 1.5] }); // past the south wall: it falls off the world
     run(world, NO_INPUT, seconds(LIMITS.eggReturnSeconds) + 60);
     const e = world.snapshot().egg;
     expect(atSpawn(e)).toBe(true);
@@ -214,7 +219,7 @@ describe("anti-grief", () => {
     world.step([{ ...NO_INPUT, x: 1, grab: true }]);
     run(world, NO_INPUT, 120);
     const e = world.snapshot().egg;
-    expect(Math.abs(e.x)).toBeLessThan(12);
+    expect(Math.abs(e.x)).toBeLessThan(FIELD_HALF);
     expect(e.y).toBeGreaterThan(0);
   });
 
@@ -324,8 +329,8 @@ describe("laws in the world", () => {
     run(world, NO_INPUT, seconds(LIMITS.stillSeconds) + 5);
     const after = me(world);
     expect(Math.hypot(after.x - before.x, after.z - before.z)).toBeCloseTo(LIMITS.teleportMetres, 0);
-    expect(Math.abs(after.x)).toBeLessThan(11.5);
-    expect(Math.abs(after.z)).toBeLessThan(11.5);
+    expect(Math.abs(after.x)).toBeLessThan(FIELD_HALF - 0.5);
+    expect(Math.abs(after.z)).toBeLessThan(FIELD_HALF - 0.5);
   });
 
   it("grows in the open, feet staying on the floor", async () => {
@@ -339,8 +344,8 @@ describe("laws in the world", () => {
   it("refuses to grow when pressed against a wall (A8)", async () => {
     await make({ laws: [makeLaw("stand-still", "grow", "self")] });
     run(world, NO_INPUT, 30);
-    run(world, { ...NO_INPUT, z: -1 }, 120); // walk into the front face of step 1 and lean on it
-    expect(me(world).z).toBeLessThan(2);
+    run(world, { ...NO_INPUT, z: -1 }, seconds(3.5)); // walk into the front face of step 1 and lean on it
+    expect(me(world).z).toBeLessThan(FRONT_Z - 0.5);
     run(world, NO_INPUT, seconds(LIMITS.stillSeconds) + 30);
     expect(me(world).size).toBe(1); // a 1.5× capsule would poke into the step
   });

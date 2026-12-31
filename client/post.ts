@@ -5,41 +5,51 @@ import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPa
 import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { ShaderPass } from "three/examples/jsm/postprocessing/ShaderPass.js";
 import { SMAAPass } from "three/examples/jsm/postprocessing/SMAAPass.js";
+import type { Theme } from "./themes";
+import type { Quality } from "./quality";
 
-// Final look: soft bloom on lights, a gentle contrast curve with a vignette, SMAA for clean edges.
-// Ambient occlusion is baked into floor decals instead (see scene.ts): this three.js build has no
-// WebGL AO pass, and decals cost nothing on phones. `?low` in the URL skips bloom and SMAA.
+// Finish: bloom only on emissive accents (a high threshold, so lit surfaces never glow), a restrained
+// grade from the theme (contrast curve, saturation, warmth, vignette), and SMAA for clean edges.
+// No depth of field, motion blur or grain, by design.
 
 const GRADE = {
-  uniforms: { tDiffuse: { value: null }, vignette: { value: 0.32 } },
+  uniforms: { tDiffuse: { value: null }, contrast: { value: 0 }, saturation: { value: 1 }, warmth: { value: 0 }, vignette: { value: 0 } },
   vertexShader: /* glsl */ `
     varying vec2 vUv;
     void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
   fragmentShader: /* glsl */ `
     uniform sampler2D tDiffuse;
-    uniform float vignette;
+    uniform float contrast, saturation, warmth, vignette;
     varying vec2 vUv;
     void main() {
       vec4 c = texture2D(tDiffuse, vUv);
-      c.rgb = mix(c.rgb, c.rgb * c.rgb * (3.0 - 2.0 * c.rgb), 0.22); // soft S-curve
-      c.rgb *= vec3(1.02, 1.0, 0.97);                                 // a touch warmer
+      c.rgb = mix(c.rgb, c.rgb * c.rgb * (3.0 - 2.0 * c.rgb), contrast); // soft S-curve
+      float l = dot(c.rgb, vec3(0.2126, 0.7152, 0.0722));
+      c.rgb = mix(vec3(l), c.rgb, saturation);
+      c.rgb *= vec3(1.0 + warmth, 1.0, 1.0 - warmth);
       float d = distance(vUv, vec2(0.5));
-      c.rgb *= mix(1.0, smoothstep(0.85, 0.3, d), vignette);
+      c.rgb *= mix(1.0, smoothstep(0.9, 0.3, d), vignette);
       gl_FragColor = c;
     }`,
 };
 
-export function createPost(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera) {
-  const low = new URLSearchParams(location.search).has("low");
+export function createPost(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera, theme: Theme, quality: Quality) {
   const composer = new EffectComposer(renderer);
-  composer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
+  composer.setPixelRatio(Math.min(devicePixelRatio, quality.pixelRatio));
   composer.addPass(new RenderPass(scene, camera));
-  const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.22, 0.5, 0.92);
-  if (!low) composer.addPass(bloom);
+  const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.32, 0.45, 0.96);
+  bloom.enabled = quality.bloom;
+  composer.addPass(bloom);
   composer.addPass(new OutputPass());
-  composer.addPass(new ShaderPass(GRADE));
+  const grade = new ShaderPass(GRADE);
+  grade.uniforms.contrast.value = theme.grade.contrast;
+  grade.uniforms.saturation.value = theme.grade.saturation;
+  grade.uniforms.warmth.value = theme.grade.warmth;
+  grade.uniforms.vignette.value = theme.grade.vignette;
+  composer.addPass(grade);
   const smaa = new SMAAPass();
-  if (!low) composer.addPass(smaa);
+  smaa.enabled = quality.smaa;
+  composer.addPass(smaa);
 
   return {
     render: () => composer.render(),

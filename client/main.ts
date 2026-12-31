@@ -3,11 +3,13 @@ import { MAP } from "../shared/map";
 import { STEP_SECONDS, createWorld } from "../server/world";
 import type { Input, Snapshot, World } from "../server/world";
 import { blobShadow, buildScene } from "./scene";
-import { createAvatar, createEgg } from "./avatar";
+import { createAvatar, createEgg, setRimColor } from "./avatar";
 import { CHARACTERS } from "./characters";
 import type { CharacterId } from "./characters";
 import { createEffects } from "./effects";
 import { createPost } from "./post";
+import { loadTheme } from "./themes";
+import { initialQuality } from "./quality";
 import { makeLaw, toBengaliDigits } from "../shared/law";
 import { LIMITS } from "../shared/limits";
 import type { Glyph } from "../shared/cards";
@@ -42,14 +44,17 @@ let host = 0;
 let phase: Phase = offline ? "playing" : "lobby";
 
 const renderer = new THREE.WebGLRenderer({ antialias: false }); // SMAA in the post stack instead
-renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+const theme = await loadTheme();
+const quality = initialQuality();
+setRimColor(theme.rim);
+renderer.setPixelRatio(Math.min(devicePixelRatio, quality.pixelRatio));
 document.body.appendChild(renderer.domElement);
 
-const { scene, update: updateScene, cheer } = buildScene(renderer);
+const { scene, update: updateScene, cheer, focus: focusShadow } = buildScene(renderer, theme, quality);
 const camera = new THREE.PerspectiveCamera(45, 1, 0.1, 160);
-const CAM_OFFSET = new THREE.Vector3(0, 5.6, 9.5); // lower and further back: more cinematic, less top-down
+const CAM_OFFSET = new THREE.Vector3(0, 4.7, 9.8); // low and back: field in front, stands and sky behind
 camera.position.set(...MAP.playerSpawn).add(CAM_OFFSET);
-const post = createPost(renderer, scene, camera);
+const post = createPost(renderer, scene, camera, theme, quality);
 
 // One avatar per player, rebuilt when the list of characters changes.
 const ids = Object.keys(CHARACTERS) as CharacterId[];
@@ -196,6 +201,7 @@ const $ = (id: string) => document.getElementById(id)!;
 const progress = $("progress");
 const banner = $("banner");
 const lawPill = $("law");
+lawPill.addEventListener("click", () => lawPill.classList.toggle("open"));
 const bn = toBengaliDigits;
 
 function resize() {
@@ -319,7 +325,8 @@ function onServer(m: ServerMsg) {
   phase = m.phase;
   lobby.hidden = phase !== "lobby";
   document.body.classList.toggle("in-lobby", phase === "lobby");
-  panel.hidden =!["draft", "judge", "reveal", "final"].includes(phase);
+  panel.hidden = !["draft", "judge", "reveal", "final"].includes(phase);
+  document.body.classList.toggle("in-panel", !panel.hidden); // touch controls step aside for the panel
   lawPill.hidden = phase !== "playing" || !lawPill.textContent;
   timer.hidden = phase !== "playing" && phase !== "lobby"; // the round pill sits there between rounds
   chips.hidden = phase !== "playing";
@@ -383,6 +390,11 @@ const camGoal = new THREE.Vector3();
 const lookAt = new THREE.Vector3();
 const feet = new THREE.Vector3();
 
+// ?debug&view=mid|tower: fixed cameras for checking the look from other places on the field.
+const DEBUG_VIEWS: Record<string, [[number, number, number], [number, number, number]]> = {
+  mid: [[10, 3.2, 1], [-1, 2, -11]],
+  tower: [[0, 6.6, -12.6], [0, 1.2, 8]],
+};
 const debug: { last: Snapshot | null; you: () => number } | null = params.has("debug") ? { last: null, you: () => you } : null;
 if (debug) Object.assign(window, { hiddenLaws: debug });
 
@@ -449,6 +461,7 @@ function drawWorld(s: Snapshot, now: number, dt: number) {
   });
   const me = s.players[you];
   if (!me) return;
+  focusShadow(me.x, me.z);
   // Sounds for what happened to you since the last frame.
   if (prevMe) {
     if (prevMe.grounded && !me.grounded && me.y > prevMe.y) sound.jump();
@@ -470,10 +483,16 @@ function drawWorld(s: Snapshot, now: number, dt: number) {
   chips.classList.toggle("boost", s.time >= LIMITS.clueBoostSeconds); // clue boost: harder to miss later in the round
   afkNote.hidden = !me.afk;
 
-  camGoal.set(me.x, me.y, me.z).add(CAM_OFFSET);
-  camera.position.lerp(camGoal, 1 - Math.exp(-dt * 5));
-  lookAt.lerp(new THREE.Vector3(me.x, me.y + 0.8, me.z - 1.5), 1 - Math.exp(-dt * 8));
-  camera.lookAt(lookAt);
+  const shot = debug && DEBUG_VIEWS[params.get("view") ?? ""];
+  if (shot) {
+    camera.position.set(...shot[0]);
+    camera.lookAt(...shot[1]);
+  } else {
+    camGoal.set(me.x, me.y, me.z).add(CAM_OFFSET);
+    camera.position.lerp(camGoal, 1 - Math.exp(-dt * 5));
+    lookAt.lerp(new THREE.Vector3(me.x, me.y + 1.6, me.z - 2), 1 - Math.exp(-dt * 8));
+    camera.lookAt(lookAt);
+  }
 
   const hud = `পয়েন্ট ${bn(s.points)} · ডিম ${bn(s.score)} · চেকপয়েন্ট ${bn(s.checkpoint)}/৩${s.cracks ? ` · ফাটা ${bn(s.cracks)}` : ""}`;
   if (hud !== progress.textContent) {
